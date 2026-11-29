@@ -1,0 +1,1660 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  CanvasToolType,
+  LaserTrail,
+  PageContentData,
+  PageMeta,
+  PressureCurvePreset,
+  RenderingMode,
+  SelectedObjectRef,
+  ShapeObject,
+  ShapeType,
+  StrokeObject,
+  StrokePoint,
+  TextBoxObject,
+  ThemeMode,
+  ViewportTransform,
+} from '../types';
+import {
+  computeStrokeBounds,
+  drawLaserTrail,
+  drawPaperBackground,
+  drawShape,
+  drawStroke,
+  isLightColor,
+  renderCommittedPage,
+} from '../engine/inkRenderer';
+import {
+  analyzeStrokeShape,
+  type ShapeClassificationDebug,
+  type ShapeRecognitionConfig,
+} from '../engine/shapeRecognition';
+import {
+  expandGroupSelection,
+  getMaxZIndex,
+  getSelectionBounds,
+  hitTestTopObject,
+  rotateSelectedObjects,
+  scaleSelectedObjects,
+  selectObjectsInPolygon,
+  SpatialGridIndex,
+  splitStrokeByEraser,
+  strokeIntersectsCircle,
+  translateSelectedObjects,
+} from '../engine/spatialIndex';
+import { RealtimeStrokeStabilizer } from '../engine/strokeStabilizer';
+import { createReusableBuffer } from '../engine/gpuCapabilities';
+import { TextBoxOverlay } from './TextBoxOverlay';
+
+interface CanvasWorkspaceProps {
+  page: PageMeta;
+  content: PageContentData;
+  viewport: ViewportTransform;
+  onViewportChange: (next: ViewportTransform) => void;
+  activeTool: CanvasToolType;
+  color: string;
+  size: number;
+  opacity: number;
+  smoothness: number;
+  pressureSensitivityEnabled: boolean;
+  pressureCurve: PressureCurvePreset;
+  renderingMode: RenderingMode;
+  pencilTextured: boolean;
+  eraserSize: number;
+  preferredEraserTool: 'stroke-eraser' | 'partial-eraser';
+  laserDurationMs: number;
+  manualShapeType: ShapeType;
+  shapeFillColor: string;
+  theme: ThemeMode;
+  selectedRefs: SelectedObjectRef[];
+  onSelectionChange: (refs: SelectedObjectRef[]) => void;
+  onCommitContent: (
+    nextContent: PageContentData,
+    label: string,
+    extraPreviousState?: PageContentData
+  ) => void;
+  onPreviewContent: (nextContent: PageContentData) => void;
+  onDropImageFiles: (files: File[], worldX: number, worldY: number) => void;
+  onNotify: (msg: string) => void;
+  shapeConfig: ShapeRecognitionConfig;
+  shapeDebugMode: boolean;
+  debugOverlayData?: ShapeClassificationDebug | null;
+  onShapeAnalysis?: (debug: ShapeClassificationDebug) => void;
+  onShapeConverted?: (shape: ShapeObject, debug: ShapeClassificationDebug) => void;
+}
+
+type HandleType = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w' | 'rotate';
+
+// W3C Ink API (Windows Ink hardware-accelerated delegated ink trail on Edge / Chromium)
+interface DelegatedInkTrailPresenterLike {
+  updateInkTrailStartPoint: (evt: PointerEvent, style: { color: string; diameter: number }) => void;
+}
+interface NavigatorInkLike {
+  requestPresenter?: (param?: { presentationArea?: Element | null }) => Promise<DelegatedInkTrailPresenterLike>;
+}
+
+export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
+  page,
+  content,
+  viewport,
+  onViewportChange,
+  activeTool,
+  color,
+  size,
+  opacity,
+  smoothness,
+  pressureSensitivityEnabled,
+  pressureCurve,
+  renderingMode,
+  pencilTextured,
+  eraserSize,
+  preferredEraserTool,
+  laserDurationMs,
+  manualShapeType,
+  shapeFillColor,
+  theme,
+  selectedRefs,
+  onSelectionChange,
+  onCommitContent,
+  onPreviewContent,
+  onDropImageFiles,
+  onNotify,
+  shapeConfig,
+  shapeDebugMode,
+  debugOverlayData = null,
+  onShapeAnalysis,
+  onShapeConverted,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const highlighterBufferRef = useRef<{
+    canvas: HTMLCanvasElement | OffscreenCanvas;
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+  } | null>(null);
+  const highlighterBufferModeRef = useRef<RenderingMode>(renderingMode);
+  const activeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 800 });
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [hoveredHandle, setHoveredHandle] = useState<HandleType | null>(null);
+  const hoveredHandleRef = useRef<HandleType | null>(null);
+
+  // Refs for zero-React-re-render active drawing at 60–120fps
+  const spatialIndexRef = useRef(new SpatialGridIndex());
+  const contentRef = useRef(content);
+  contentRef.current = content;
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  const selectedRefsRef = useRef(selectedRefs);
+  selectedRefsRef.current = selectedRefs;
+  const toolStyleRef = useRef({
+    color,
+    size,
+    opacity,
+    spacePressed,
+    activeTool,
+    eraserSize,
+    laserDurationMs,
+    smoothness,
+    pressureSensitivityEnabled,
+    pressureCurve,
+  });
+  toolStyleRef.current = {
+    color,
+    size,
+    opacity,
+    spacePressed,
+    activeTool,
+    eraserSize,
+    laserDurationMs,
+    smoothness,
+    pressureSensitivityEnabled,
+    pressureCurve,
+  };
+  const canvasSizeRef = useRef(canvasSize);
+  canvasSizeRef.current = canvasSize;
+
+  const shapeConfigRef = useRef(shapeConfig);
+  shapeConfigRef.current = shapeConfig;
+  const shapeDebugModeRef = useRef(shapeDebugMode);
+  shapeDebugModeRef.current = shapeDebugMode;
+  const debugOverlayRef = useRef<ShapeClassificationDebug | null>(debugOverlayData);
+  debugOverlayRef.current = debugOverlayData;
+  const onShapeAnalysisRef = useRef(onShapeAnalysis);
+  onShapeAnalysisRef.current = onShapeAnalysis;
+  const onShapeConvertedRef = useRef(onShapeConverted);
+  onShapeConvertedRef.current = onShapeConverted;
+
+  const activeStrokeRef = useRef<StrokeObject | null>(null);
+  const stabilizerRef = useRef<RealtimeStrokeStabilizer | null>(null);
+  const activeStrokeUsesPenPressureRef = useRef<boolean>(false);
+  const predictedPointsRef = useRef<StrokePoint[]>([]);
+  const snappedShapePreviewRef = useRef<ShapeObject | null>(null);
+  const snappedDebugRef = useRef<ShapeClassificationDebug | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdAnchorRef = useRef<{ x: number; y: number } | null>(null);
+  const manualShapeRef = useRef<{ startX: number; startY: number; shape: ShapeObject } | null>(null);
+  const lassoPointsRef = useRef<Array<{ x: number; y: number }>>([]);
+  const laserTrailsRef = useRef<LaserTrail[]>([]);
+  const activeLaserRef = useRef<LaserTrail | null>(null);
+  const cursorWorldRef = useRef<{ x: number; y: number } | null>(null);
+  const lastPenTimeRef = useRef<number>(0);
+  const inkPresenterRef = useRef<DelegatedInkTrailPresenterLike | null>(null);
+  const activeCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const activeRafIdRef = useRef<number>(0);
+
+  // Panning, Erasing, & Selection transform state refs
+  const panStateRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const eraseSessionRef = useRef<{
+    active: boolean;
+    mode: 'stroke-eraser' | 'partial-eraser';
+    initialContent: PageContentData;
+    dirty: boolean;
+  } | null>(null);
+  const transformSessionRef = useRef<{
+    handle: HandleType;
+    startWorldX: number;
+    startWorldY: number;
+    initialContent: PageContentData;
+    initialBounds: { minX: number; minY: number; maxX: number; maxY: number };
+    lastAngle: number;
+  } | null>(null);
+
+  const screenToWorld = useCallback((clientX: number, clientY: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const vp = viewportRef.current;
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left - vp.x) / vp.scale,
+      y: (clientY - rect.top - vp.y) / vp.scale,
+    };
+  }, []);
+
+  // ResizeObserver for crisp HiDPI canvas sizing
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const obs = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(300, Math.floor(entry.contentRect.width));
+        const h = Math.max(200, Math.floor(entry.contentRect.height));
+        setCanvasSize({ width: w, height: h });
+      }
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  // Spacebar temporary pan mode
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !editingTextId && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || (e.target as HTMLElement)?.isContentEditable)) {
+        e.preventDefault();
+        setSpacePressed(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePressed(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [editingTextId]);
+
+  // Rebuild spatial index whenever committed page content changes
+  useEffect(() => {
+    spatialIndexRef.current.rebuildFromPage(content);
+  }, [content]);
+
+  // Layer 1: Paper & Grid Background
+  const redrawBackground = useCallback(() => {
+    const canvas = bgCanvasRef.current;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(canvasSize.width * dpr);
+    canvas.height = Math.round(canvasSize.height * dpr);
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawPaperBackground(ctx, page, viewport, canvasSize.width, canvasSize.height, theme);
+  }, [canvasSize, page, viewport, theme]);
+
+  useEffect(() => {
+    redrawBackground();
+  }, [redrawBackground]);
+
+  // Layer 2: Committed Objects (Images + Highlighters + Strokes + Shapes)
+  const redrawCommitted = useCallback(() => {
+    const canvas = committedCanvasRef.current;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(canvasSize.width * dpr);
+    const targetH = Math.round(canvasSize.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Reuse OffscreenCanvas (hardware-friendly) or HTMLCanvasElement buffer across redraws
+    if (!highlighterBufferRef.current || highlighterBufferModeRef.current !== renderingMode) {
+      highlighterBufferRef.current = createReusableBuffer(targetW, targetH, renderingMode);
+      highlighterBufferModeRef.current = renderingMode;
+    }
+    const hiBuf = highlighterBufferRef.current;
+    if (!hiBuf) return;
+    if (hiBuf.canvas.width !== targetW || hiBuf.canvas.height !== targetH) {
+      hiBuf.canvas.width = targetW;
+      hiBuf.canvas.height = targetH;
+    }
+    const hiCtx = hiBuf.ctx;
+    hiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    renderCommittedPage(
+      ctx,
+      hiCtx,
+      contentRef.current,
+      viewportRef.current,
+      canvasSize.width,
+      canvasSize.height,
+      () => {
+        redrawCommitted();
+      }
+    );
+  }, [canvasSize, renderingMode]);
+
+  useEffect(() => {
+    redrawCommitted();
+  }, [redrawCommitted, content, viewport]);
+
+  // Initialize Windows Ink W3C Delegated Ink Trail presenter when supported (Edge / Chrome on Windows)
+  useEffect(() => {
+    const canvas = activeCanvasRef.current;
+    const navInk = (navigator as Navigator & { ink?: NavigatorInkLike }).ink;
+    if (!canvas || !navInk?.requestPresenter) return;
+
+    let cancelled = false;
+    navInk
+      .requestPresenter({ presentationArea: canvas })
+      .then((presenter) => {
+        if (!cancelled) inkPresenterRef.current = presenter;
+      })
+      .catch(() => {
+        // Fallback silently to standard 60-120fps low-latency canvas ink
+      });
+
+    return () => {
+      cancelled = true;
+      inkPresenterRef.current = null;
+    };
+  }, []);
+
+  // Layer 3: Demand-driven rAF renderer (zero idle GPU/CPU drain; 60-120fps during active ink & fading laser trails)
+  const renderActiveFrame = useCallback(() => {
+    activeRafIdRef.current = 0;
+    const canvas = activeCanvasRef.current;
+    if (!canvas) return;
+
+    const { width, height } = canvasSizeRef.current;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    if (!activeCtxRef.current || activeCtxRef.current.canvas !== canvas) {
+      activeCtxRef.current =
+        canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    }
+    const ctx = activeCtxRef.current;
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const vp = viewportRef.current;
+    const now = performance.now();
+    const style = toolStyleRef.current;
+
+    ctx.save();
+    ctx.translate(vp.x, vp.y);
+    ctx.scale(vp.scale, vp.scale);
+
+    // 1. Local Active Stroke (with transient Windows Ink predicted tip) OR Snapped Shape Preview
+    if (snappedShapePreviewRef.current) {
+      drawShape(ctx, snappedShapePreviewRef.current);
+      const sh = snappedShapePreviewRef.current;
+      ctx.save();
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.25 / vp.scale;
+      ctx.setLineDash([4 / vp.scale, 4 / vp.scale]);
+      ctx.strokeRect(
+        sh.x - 5 / vp.scale,
+        sh.y - 5 / vp.scale,
+        sh.width + 10 / vp.scale,
+        sh.height + 10 / vp.scale
+      );
+      ctx.restore();
+    } else if (activeStrokeRef.current) {
+      const pred = predictedPointsRef.current;
+      const strokeSmoothness = activeStrokeRef.current.smoothness ?? 0;
+      if (
+        pred.length > 0 &&
+        activeStrokeRef.current.tool !== 'highlighter' &&
+        strokeSmoothness > 0 &&
+        strokeSmoothness < 100
+      ) {
+        drawStroke(ctx, {
+          ...activeStrokeRef.current,
+          points: [...activeStrokeRef.current.points, ...pred],
+        });
+      } else {
+        drawStroke(ctx, activeStrokeRef.current);
+      }
+    }
+
+    // 3. Manual Shape Drag Preview
+    if (manualShapeRef.current) {
+      drawShape(ctx, manualShapeRef.current.shape);
+    }
+
+    // 4. Ephemeral Laser Trails
+    laserTrailsRef.current = laserTrailsRef.current.filter(
+      (t) => t.points.length > 0 && now - t.points[t.points.length - 1].t < style.laserDurationMs
+    );
+    for (const trail of laserTrailsRef.current) {
+      drawLaserTrail(ctx, trail, now, style.laserDurationMs);
+    }
+    if (activeLaserRef.current) {
+      drawLaserTrail(ctx, activeLaserRef.current, now, style.laserDurationMs);
+    }
+
+    // 5. Active Lasso Polygon
+    if (lassoPointsRef.current.length > 1) {
+      const pts = lassoPointsRef.current;
+      ctx.save();
+      ctx.strokeStyle = '#3B82F6';
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.1)';
+      ctx.lineWidth = 1.5 / vp.scale;
+      ctx.setLineDash([5 / vp.scale, 4 / vp.scale]);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6. Selection Bounding Box & Interactive Resize / Rotate Handles
+    const sel = selectedRefsRef.current;
+    if (sel.length > 0) {
+      const bounds = getSelectionBounds(contentRef.current, sel);
+      if (bounds) {
+        const pad = 6 / vp.scale;
+        const bx = bounds.minX - pad;
+        const by = bounds.minY - pad;
+        const bw = bounds.maxX - bounds.minX + pad * 2;
+        const bh = bounds.maxY - bounds.minY + pad * 2;
+
+        ctx.save();
+        ctx.strokeStyle = '#3B82F6';
+        ctx.lineWidth = 1.5 / vp.scale;
+        ctx.setLineDash([5 / vp.scale, 3 / vp.scale]);
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.setLineDash([]);
+
+        const hs = 9.5 / vp.scale;
+        const handles = [
+          { x: bx, y: by },
+          { x: bx + bw, y: by },
+          { x: bx, y: by + bh },
+          { x: bx + bw, y: by + bh },
+          { x: bx + bw / 2, y: by },
+          { x: bx + bw / 2, y: by + bh },
+          { x: bx, y: by + bh / 2 },
+          { x: bx + bw, y: by + bh / 2 },
+        ];
+        for (const c of handles) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.strokeStyle = '#2563EB';
+          ctx.lineWidth = 1.8 / vp.scale;
+          ctx.fillRect(c.x - hs / 2, c.y - hs / 2, hs, hs);
+          ctx.strokeRect(c.x - hs / 2, c.y - hs / 2, hs, hs);
+        }
+
+        const rotX = bx + bw / 2;
+        const rotY = by - 24 / vp.scale;
+        ctx.beginPath();
+        ctx.moveTo(rotX, by - hs / 2);
+        ctx.lineTo(rotX, rotY);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(rotX, rotY, 6 / vp.scale, 0, Math.PI * 2);
+        ctx.fillStyle = '#3B82F6';
+        ctx.fill();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.5 / vp.scale;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 6b. Optional Shape Recognition Developer Debug Overlay
+    const dbg = shapeDebugModeRef.current ? debugOverlayRef.current : null;
+    if (dbg) {
+      ctx.save();
+      if (dbg.fittedSegments.length > 0) {
+        ctx.strokeStyle = '#22D3EE';
+        ctx.lineWidth = 2 / vp.scale;
+        ctx.setLineDash([6 / vp.scale, 4 / vp.scale]);
+        for (const seg of dbg.fittedSegments) {
+          ctx.beginPath();
+          ctx.moveTo(seg.start.x, seg.start.y);
+          ctx.lineTo(seg.end.x, seg.end.y);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
+      if (dbg.reconstructedQuad && dbg.reconstructedQuad.length === 4) {
+        const q = dbg.reconstructedQuad;
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+        ctx.lineWidth = 1.6 / vp.scale;
+        ctx.beginPath();
+        ctx.moveTo(q[0].x, q[0].y);
+        ctx.lineTo(q[1].x, q[1].y);
+        ctx.lineTo(q[2].x, q[2].y);
+        ctx.lineTo(q[3].x, q[3].y);
+        ctx.closePath();
+        ctx.stroke();
+      }
+
+      if (dbg.ellipseFit && (dbg.selectedShape === 'circle' || dbg.selectedShape === 'ellipse')) {
+        const ef = dbg.ellipseFit;
+        ctx.save();
+        ctx.translate(ef.cx, ef.cy);
+        ctx.rotate(ef.angle);
+        ctx.strokeStyle = 'rgba(167, 139, 250, 0.85)';
+        ctx.lineWidth = 1.6 / vp.scale;
+        ctx.setLineDash([4 / vp.scale, 4 / vp.scale]);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, Math.max(1, ef.rx), Math.max(1, ef.ry), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const r = 5 / vp.scale;
+      ctx.font = `600 ${Math.max(9, 10 / vp.scale)}px ui-monospace, SFMono-Regular, monospace`;
+      for (const c of dbg.detectedCorners) {
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fill();
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 1.4 / vp.scale;
+        ctx.stroke();
+
+        const label = `${Math.round(c.interiorDeg)}°`;
+        const lx = c.x + 7 / vp.scale;
+        const ly = c.y - 6 / vp.scale;
+        const tw = ctx.measureText(label).width;
+        const padX = 3 / vp.scale;
+        const boxH = 13 / vp.scale;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        ctx.fillRect(lx - padX, ly - boxH + 3 / vp.scale, tw + padX * 2, boxH);
+        ctx.fillStyle = '#FDE68A';
+        ctx.fillText(label, lx, ly);
+      }
+      ctx.restore();
+    }
+
+    // 7. Live tool cursor previews (Eraser ring, Pen width-scaled dot, Highlighter rectangle)
+    if (
+      cursorWorldRef.current &&
+      !style.spacePressed &&
+      !(selectedRefsRef.current.length > 0 && hoveredHandleRef.current)
+    ) {
+      const { x: cx, y: cy } = cursorWorldRef.current;
+      const { color: toolColor, size: toolSize, opacity: toolOpacity, activeTool: curTool, eraserSize: curEraserSize } = style;
+
+      const activeEraseCursorMode = eraseSessionRef.current?.active
+        ? eraseSessionRef.current.mode
+        : curTool === 'stroke-eraser' || curTool === 'partial-eraser'
+          ? curTool
+          : null;
+
+      if (activeEraseCursorMode) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, curEraserSize, 0, Math.PI * 2);
+        ctx.strokeStyle = activeEraseCursorMode === 'stroke-eraser' ? '#EF4444' : '#F59E0B';
+        ctx.fillStyle =
+          activeEraseCursorMode === 'stroke-eraser' ? 'rgba(239,68,68,0.08)' : 'rgba(245,158,11,0.08)';
+        ctx.lineWidth = 1.5 / vp.scale;
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else if (curTool === 'highlighter') {
+        const rectH = Math.max(8 / vp.scale, toolSize);
+        const rectW = Math.max(4 / vp.scale, toolSize * 0.32);
+        const borderColor = isLightColor(toolColor)
+          ? 'rgba(15, 23, 42, 0.75)'
+          : 'rgba(255, 255, 255, 0.82)';
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cx - rectW * 0.5, cy - rectH * 0.5, rectW, rectH);
+        ctx.globalAlpha = Math.max(0.35, Math.min(0.65, toolOpacity));
+        ctx.fillStyle = toolColor;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = 1.2 / vp.scale;
+        ctx.stroke();
+        ctx.restore();
+      } else if (
+        curTool === 'pen' ||
+        curTool === 'pencil' ||
+        curTool === 'fountain' ||
+        curTool === 'brush' ||
+        curTool === 'laser'
+      ) {
+        const dotRadius = Math.max(2 / vp.scale, toolSize * 0.5 + 0.8 / vp.scale);
+        const screenDiameter = dotRadius * 2 * vp.scale;
+        const dotColor = curTool === 'laser' ? '#EF4444' : toolColor;
+        const borderColor = isLightColor(dotColor)
+          ? 'rgba(15, 23, 42, 0.72)'
+          : 'rgba(255, 255, 255, 0.8)';
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, dotRadius, 0, Math.PI * 2);
+        ctx.globalAlpha = screenDiameter > 18 ? 0.55 : Math.max(0.78, toolOpacity);
+        ctx.fillStyle = dotColor;
+        ctx.fill();
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = 1.15 / vp.scale;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+
+    // Only keep ticking automatically while ephemeral laser trails are fading out
+    if (laserTrailsRef.current.length > 0 || activeLaserRef.current !== null) {
+      activeRafIdRef.current = requestAnimationFrame(renderActiveFrame);
+    }
+  }, []);
+
+  const scheduleActiveRender = useCallback(() => {
+    if (activeRafIdRef.current === 0) {
+      activeRafIdRef.current = requestAnimationFrame(renderActiveFrame);
+    }
+  }, [renderActiveFrame]);
+
+  // Trigger a single active-layer repaint when React visual state updates
+  useEffect(() => {
+    scheduleActiveRender();
+  }, [
+    scheduleActiveRender,
+    canvasSize,
+    viewport,
+    content,
+    selectedRefs,
+    activeTool,
+    color,
+    size,
+    opacity,
+    eraserSize,
+    spacePressed,
+    hoveredHandle,
+    shapeDebugMode,
+    debugOverlayData,
+  ]);
+
+  // Cancel any pending rAF on unmount
+  useEffect(() => {
+    return () => {
+      if (activeRafIdRef.current !== 0) {
+        cancelAnimationFrame(activeRafIdRef.current);
+        activeRafIdRef.current = 0;
+      }
+    };
+  }, []);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  // Detect selection handle hit
+  const hitTestSelectionHandle = (worldX: number, worldY: number): HandleType | null => {
+    if (selectedRefsRef.current.length === 0) return null;
+    const bounds = getSelectionBounds(contentRef.current, selectedRefsRef.current);
+    if (!bounds) return null;
+
+    const scale = viewportRef.current.scale;
+    const pad = 6 / scale;
+    const bx = bounds.minX - pad;
+    const by = bounds.minY - pad;
+    const bw = bounds.maxX - bounds.minX + pad * 2;
+    const bh = bounds.maxY - bounds.minY + pad * 2;
+    const hitTol = 16 / scale;
+
+    if (Math.hypot(worldX - (bx + bw / 2), worldY - (by - 24 / scale)) <= hitTol) return 'rotate';
+    if (Math.hypot(worldX - bx, worldY - by) <= hitTol) return 'nw';
+    if (Math.hypot(worldX - (bx + bw), worldY - by) <= hitTol) return 'ne';
+    if (Math.hypot(worldX - bx, worldY - (by + bh)) <= hitTol) return 'sw';
+    if (Math.hypot(worldX - (bx + bw), worldY - (by + bh)) <= hitTol) return 'se';
+    if (Math.hypot(worldX - (bx + bw / 2), worldY - by) <= hitTol) return 'n';
+    if (Math.hypot(worldX - (bx + bw / 2), worldY - (by + bh)) <= hitTol) return 's';
+    if (Math.hypot(worldX - bx, worldY - (by + bh / 2)) <= hitTol) return 'w';
+    if (Math.hypot(worldX - (bx + bw), worldY - (by + bh / 2)) <= hitTol) return 'e';
+    if (worldX >= bx && worldX <= bx + bw && worldY >= by && worldY <= by + bh) return 'move';
+    return null;
+  };
+
+  const performEraseAt = (worldX: number, worldY: number, mode: 'stroke-eraser' | 'partial-eraser') => {
+    const curr = contentRef.current;
+    const hits = spatialIndexRef.current.queryRect({
+      minX: worldX - eraserSize - 20,
+      minY: worldY - eraserSize - 20,
+      maxX: worldX + eraserSize + 20,
+      maxY: worldY + eraserSize + 20,
+    });
+
+    if (hits.size === 0) return;
+
+    let changed = false;
+    let nextStrokes = curr.strokes;
+    let nextShapes = curr.shapes;
+
+    if (mode === 'stroke-eraser') {
+      const removedStrokeIds = new Set<string>();
+      const removedShapeIds = new Set<string>();
+      for (const h of hits) {
+        if (h.startsWith('stroke:')) {
+          const id = h.slice(7);
+          const s = curr.strokes.find((o) => o.id === id);
+          if (s && strokeIntersectsCircle(s, worldX, worldY, eraserSize)) {
+            removedStrokeIds.add(id);
+          }
+        } else if (h.startsWith('shape:')) {
+          const id = h.slice(6);
+          const sh = curr.shapes.find((o) => o.id === id);
+          if (
+            sh &&
+            worldX >= sh.x - eraserSize &&
+            worldX <= sh.x + sh.width + eraserSize &&
+            worldY >= sh.y - eraserSize &&
+            worldY <= sh.y + sh.height + eraserSize
+          ) {
+            removedShapeIds.add(id);
+          }
+        }
+      }
+      if (removedStrokeIds.size > 0 || removedShapeIds.size > 0) {
+        changed = true;
+        nextStrokes = curr.strokes.filter((s) => !removedStrokeIds.has(s.id));
+        nextShapes = curr.shapes.filter((sh) => !removedShapeIds.has(sh.id));
+      }
+    } else {
+      // Partial / Normal Eraser: geometrically splits strokes around eraser radius
+      const rebuilt: StrokeObject[] = [];
+      for (const s of curr.strokes) {
+        if (hits.has(`stroke:${s.id}`)) {
+          const res = splitStrokeByEraser(s, worldX, worldY, eraserSize);
+          if (res.modified) changed = true;
+          rebuilt.push(...res.replacements);
+        } else {
+          rebuilt.push(s);
+        }
+      }
+      if (changed) nextStrokes = rebuilt;
+    }
+
+    if (changed) {
+      const updated: PageContentData = {
+        ...curr,
+        strokes: nextStrokes,
+        shapes: nextShapes,
+      };
+      contentRef.current = updated;
+      spatialIndexRef.current.rebuildFromPage(updated);
+      if (eraseSessionRef.current) eraseSessionRef.current.dirty = true;
+      redrawCommitted();
+      onPreviewContent(updated);
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const now = performance.now();
+
+    // Always-ON Windows Ink & Tablet Palm Rejection:
+    // Reject large palm touch areas immediately and ignore touch while stylus is active
+    if (e.pointerType === 'pen') {
+      lastPenTimeRef.current = now;
+    } else if (e.pointerType === 'touch') {
+      const isPalmContact = e.width > 24 || e.height > 24;
+      if (isPalmContact || now - lastPenTimeRef.current < 2500) {
+        return;
+      }
+    }
+
+    // Ignore non-pen right-click
+    if (e.pointerType !== 'pen' && e.button === 2) {
+      return;
+    }
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const world = screenToWorld(e.clientX, e.clientY);
+    cursorWorldRef.current = world;
+
+    // Middle mouse button or Spacebar or Pan tool -> Pan viewport
+    if (e.button === 1 || spacePressed || activeTool === 'pan') {
+      panStateRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: viewportRef.current.x,
+        origY: viewportRef.current.y,
+      };
+      return;
+    }
+
+    // Detect Windows Ink stylus inverted eraser tip (button 5 / bit 32) OR stylus barrel eraser button (button 2 / bit 2)
+    const stylusEraserActive =
+      e.pointerType === 'pen' &&
+      (e.button === 5 || (e.buttons & 32) !== 0 || e.button === 2 || (e.buttons & 2) !== 0);
+    const effectiveTool: CanvasToolType = stylusEraserActive
+      ? preferredEraserTool
+      : activeTool;
+
+    if (editingTextId) {
+      setEditingTextId(null);
+    }
+
+    // Allow grabbing visible resize/rotate handles immediately regardless of active tool
+    if (selectedRefsRef.current.length > 0 && effectiveTool !== 'select' && effectiveTool !== 'lasso') {
+      const directHandle = hitTestSelectionHandle(world.x, world.y);
+      if (directHandle && directHandle !== 'move') {
+        const bounds = getSelectionBounds(contentRef.current, selectedRefsRef.current)!;
+        const cx = (bounds.minX + bounds.maxX) / 2;
+        const cy = (bounds.minY + bounds.maxY) / 2;
+        transformSessionRef.current = {
+          handle: directHandle,
+          startWorldX: world.x,
+          startWorldY: world.y,
+          initialContent: structuredClone(contentRef.current),
+          initialBounds: bounds,
+          lastAngle: Math.atan2(world.y - cy, world.x - cx),
+        };
+        return;
+      }
+    }
+
+    // Text Tool: click anywhere to insert editable rich text box
+    if (effectiveTool === 'text') {
+      const newBox: TextBoxObject = {
+        id: `text-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        x: world.x,
+        y: world.y,
+        width: 240,
+        height: 48,
+        rotation: 0,
+        htmlContent: '',
+        plainText: '',
+        fontFamily: '"DM Sans", sans-serif',
+        fontSize: 16,
+        color: color,
+        backgroundColor: 'transparent',
+        align: 'left',
+        zIndex: getMaxZIndex(contentRef.current) + 1,
+      };
+      const next: PageContentData = {
+        ...contentRef.current,
+        textBoxes: [...contentRef.current.textBoxes, newBox],
+      };
+      onCommitContent(next, 'Add Text Box');
+      onSelectionChange([{ kind: 'text', id: newBox.id }]);
+      setEditingTextId(newBox.id);
+      return;
+    }
+
+    // Erasers
+    if (effectiveTool === 'stroke-eraser' || effectiveTool === 'partial-eraser') {
+      eraseSessionRef.current = {
+        active: true,
+        mode: effectiveTool,
+        initialContent: structuredClone(contentRef.current),
+        dirty: false,
+      };
+      performEraseAt(world.x, world.y, effectiveTool);
+      return;
+    }
+
+    // Select & Transform Tool
+    if (effectiveTool === 'select' || effectiveTool === 'lasso') {
+      const handle = hitTestSelectionHandle(world.x, world.y);
+      if (handle) {
+        const bounds = getSelectionBounds(contentRef.current, selectedRefsRef.current)!;
+        const cx = (bounds.minX + bounds.maxX) / 2;
+        const cy = (bounds.minY + bounds.maxY) / 2;
+        transformSessionRef.current = {
+          handle,
+          startWorldX: world.x,
+          startWorldY: world.y,
+          initialContent: structuredClone(contentRef.current),
+          initialBounds: bounds,
+          lastAngle: Math.atan2(world.y - cy, world.x - cx),
+        };
+        return;
+      }
+
+      if (effectiveTool === 'select') {
+        const hit = hitTestTopObject(contentRef.current, world.x, world.y, 12 / viewportRef.current.scale);
+        if (hit) {
+          const expanded = expandGroupSelection(contentRef.current, [hit]);
+          onSelectionChange(expanded);
+          const bounds = getSelectionBounds(contentRef.current, expanded);
+          if (bounds) {
+            const cx = (bounds.minX + bounds.maxX) / 2;
+            const cy = (bounds.minY + bounds.maxY) / 2;
+            transformSessionRef.current = {
+              handle: 'move',
+              startWorldX: world.x,
+              startWorldY: world.y,
+              initialContent: structuredClone(contentRef.current),
+              initialBounds: bounds,
+              lastAngle: Math.atan2(world.y - cy, world.x - cx),
+            };
+          }
+        } else {
+          onSelectionChange([]);
+        }
+        return;
+      }
+
+      // Lasso freehand selection start
+      lassoPointsRef.current = [{ x: world.x, y: world.y }];
+      onSelectionChange([]);
+      scheduleActiveRender();
+      return;
+    }
+
+    // Manual Shape Drawing
+    if (effectiveTool === 'shape') {
+      const newShape: ShapeObject = {
+        id: `shape-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        shapeType: manualShapeType,
+        x: world.x,
+        y: world.y,
+        width: 2,
+        height: 2,
+        rotation: 0,
+        points:
+          manualShapeType === 'line' || manualShapeType === 'arrow'
+            ? [
+                { x: world.x, y: world.y },
+                { x: world.x, y: world.y },
+              ]
+            : undefined,
+        strokeColor: color,
+        strokeWidth: Math.max(1.5, size),
+        fillColor: shapeFillColor,
+        opacity,
+        zIndex: getMaxZIndex(contentRef.current) + 1,
+      };
+      manualShapeRef.current = { startX: world.x, startY: world.y, shape: newShape };
+      scheduleActiveRender();
+      return;
+    }
+
+    // Laser Pointer (temporary glowing stroke)
+    if (effectiveTool === 'laser') {
+      const trail: LaserTrail = {
+        id: `laser-${Date.now()}`,
+        color: color === '#F1F5F9' ? '#EF4444' : color,
+        size: Math.max(4, size),
+        points: [{ x: world.x, y: world.y, t: now }],
+      };
+      activeLaserRef.current = trail;
+      scheduleActiveRender();
+      return;
+    }
+
+    // Ink Tools (Pen, Pencil, Fountain, Brush, Highlighter)
+    if (['pen', 'pencil', 'fountain', 'brush', 'highlighter'].includes(effectiveTool)) {
+      onSelectionChange([]);
+      snappedShapePreviewRef.current = null;
+      holdAnchorRef.current = { x: world.x, y: world.y };
+
+      // Only use real hardware stylus pressure when enabled AND actual pen input is detected.
+      // Never synthesize fake pressure on mouse or non-pressure devices.
+      const useHardwarePressure =
+        pressureSensitivityEnabled &&
+        effectiveTool !== 'highlighter' &&
+        e.pointerType === 'pen';
+      activeStrokeUsesPenPressureRef.current = useHardwarePressure;
+
+      const pressure =
+        useHardwarePressure && e.pressure > 0 ? Math.max(0.02, Math.min(1, e.pressure)) : 0.5;
+
+      const pt: StrokePoint = {
+        x: world.x,
+        y: world.y,
+        p: pressure,
+        tx: e.tiltX || 0,
+        ty: e.tiltY || 0,
+        t: Date.now(),
+      };
+
+      const stabilizer = new RealtimeStrokeStabilizer(smoothness, useHardwarePressure);
+      stabilizerRef.current = stabilizer;
+      const initialPoints = stabilizer.begin(pt);
+
+      activeStrokeRef.current = {
+        id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        tool: effectiveTool as StrokeObject['tool'],
+        color,
+        size,
+        opacity,
+        pressureSensitivity: useHardwarePressure ? 1 : 0,
+        pressureEnabled: useHardwarePressure,
+        pressureCurve,
+        smoothness,
+        textured: effectiveTool === 'pencil' ? pencilTextured : undefined,
+        points: initialPoints,
+        rawPoints: [pt],
+        bounds: computeStrokeBounds(initialPoints, size + 4),
+        zIndex: getMaxZIndex(contentRef.current) + 1,
+      };
+      scheduleActiveRender();
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const now = performance.now();
+    // Always-ON Windows Ink & Tablet Palm Rejection
+    if (e.pointerType === 'pen') {
+      lastPenTimeRef.current = now;
+    } else if (e.pointerType === 'touch') {
+      const isPalmContact = e.width > 24 || e.height > 24;
+      if (isPalmContact || now - lastPenTimeRef.current < 2500) {
+        return;
+      }
+    }
+
+    const world = screenToWorld(e.clientX, e.clientY);
+    cursorWorldRef.current = world;
+
+    // Update hover resize cursor when not actively drawing or transforming
+    if (
+      !panStateRef.current &&
+      !eraseSessionRef.current?.active &&
+      !transformSessionRef.current &&
+      !activeStrokeRef.current &&
+      !manualShapeRef.current &&
+      lassoPointsRef.current.length === 0
+    ) {
+      const rawHover = hitTestSelectionHandle(world.x, world.y);
+      const validHover =
+        rawHover &&
+        (rawHover !== 'move' || activeTool === 'select' || activeTool === 'lasso')
+          ? rawHover
+          : null;
+      if (validHover !== hoveredHandleRef.current) {
+        hoveredHandleRef.current = validHover;
+        setHoveredHandle(validHover);
+      }
+    }
+
+    // 1. Panning
+    if (panStateRef.current) {
+      const dx = e.clientX - panStateRef.current.startX;
+      const dy = e.clientY - panStateRef.current.startY;
+      onViewportChange({
+        ...viewportRef.current,
+        x: panStateRef.current.origX + dx,
+        y: panStateRef.current.origY + dy,
+      });
+      return;
+    }
+
+    // 2. Erasing
+    if (eraseSessionRef.current?.active) {
+      const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
+      for (const ce of coalesced) {
+        const w = screenToWorld(ce.clientX, ce.clientY);
+        performEraseAt(w.x, w.y, eraseSessionRef.current.mode);
+      }
+      scheduleActiveRender();
+      return;
+    }
+
+    // 3. Selection Transform (Move / Resize / Rotate)
+    if (transformSessionRef.current) {
+      const sess = transformSessionRef.current;
+      const sel = selectedRefsRef.current;
+      let next: PageContentData = sess.initialContent;
+
+      if (sess.handle === 'move') {
+        const dx = world.x - sess.startWorldX;
+        const dy = world.y - sess.startWorldY;
+        next = translateSelectedObjects(sess.initialContent, sel, dx, dy);
+      } else if (sess.handle === 'rotate') {
+        const cx = (sess.initialBounds.minX + sess.initialBounds.maxX) / 2;
+        const cy = (sess.initialBounds.minY + sess.initialBounds.maxY) / 2;
+        const angle = Math.atan2(world.y - cy, world.x - cx);
+        const delta = angle - sess.lastAngle;
+        next = rotateSelectedObjects(sess.initialContent, sel, cx, cy, delta);
+      } else {
+        const b = sess.initialBounds;
+        const bw = Math.max(10, b.maxX - b.minX);
+        const bh = Math.max(10, b.maxY - b.minY);
+        let originX = b.minX;
+        let originY = b.minY;
+        let sx = 1;
+        let sy = 1;
+        const isCorner =
+          sess.handle === 'nw' || sess.handle === 'ne' || sess.handle === 'sw' || sess.handle === 'se';
+
+        if (sess.handle === 'se') {
+          originX = b.minX;
+          originY = b.minY;
+          sx = (world.x - originX) / bw;
+          sy = (world.y - originY) / bh;
+        } else if (sess.handle === 'nw') {
+          originX = b.maxX;
+          originY = b.maxY;
+          sx = (originX - world.x) / bw;
+          sy = (originY - world.y) / bh;
+        } else if (sess.handle === 'ne') {
+          originX = b.minX;
+          originY = b.maxY;
+          sx = (world.x - originX) / bw;
+          sy = (originY - world.y) / bh;
+        } else if (sess.handle === 'sw') {
+          originX = b.maxX;
+          originY = b.minY;
+          sx = (originX - world.x) / bw;
+          sy = (world.y - originY) / bh;
+        } else if (sess.handle === 'e') {
+          originX = b.minX;
+          originY = (b.minY + b.maxY) / 2;
+          sx = (world.x - originX) / bw;
+          sy = 1;
+        } else if (sess.handle === 'w') {
+          originX = b.maxX;
+          originY = (b.minY + b.maxY) / 2;
+          sx = (originX - world.x) / bw;
+          sy = 1;
+        } else if (sess.handle === 's') {
+          originX = (b.minX + b.maxX) / 2;
+          originY = b.minY;
+          sx = 1;
+          sy = (world.y - originY) / bh;
+        } else if (sess.handle === 'n') {
+          originX = (b.minX + b.maxX) / 2;
+          originY = b.maxY;
+          sx = 1;
+          sy = (originY - world.y) / bh;
+        }
+
+        // Preserve aspect ratio by default on corner drags for images (Shift toggles free-stretch)
+        const onlyImagesSelected = sel.length > 0 && sel.every((r) => r.kind === 'image');
+        const lockAspect = isCorner && (onlyImagesSelected ? !e.shiftKey : e.shiftKey);
+        if (lockAspect) {
+          const uniform = Math.max(0.05, Math.max(sx, sy));
+          sx = uniform;
+          sy = uniform;
+        } else {
+          sx = Math.max(0.05, sx);
+          sy = Math.max(0.05, sy);
+        }
+
+        next = scaleSelectedObjects(sess.initialContent, sel, originX, originY, sx, sy);
+      }
+
+      contentRef.current = next;
+      redrawCommitted();
+      onPreviewContent(next);
+      return;
+    }
+
+    // 4. Lasso Selection
+    if (lassoPointsRef.current.length > 0) {
+      const last = lassoPointsRef.current[lassoPointsRef.current.length - 1];
+      if (Math.hypot(world.x - last.x, world.y - last.y) >= 4) {
+        lassoPointsRef.current.push(world);
+      }
+      scheduleActiveRender();
+      return;
+    }
+
+    // 5. Manual Shape Drag
+    if (manualShapeRef.current) {
+      const ms = manualShapeRef.current;
+      let dx = world.x - ms.startX;
+      let dy = world.y - ms.startY;
+      if (e.shiftKey || ms.shape.shapeType === 'square' || ms.shape.shapeType === 'circle') {
+        const side = Math.max(Math.abs(dx), Math.abs(dy));
+        dx = side * Math.sign(dx || 1);
+        dy = side * Math.sign(dy || 1);
+      }
+      const x = dx >= 0 ? ms.startX : ms.startX + dx;
+      const y = dy >= 0 ? ms.startY : ms.startY + dy;
+      const w = Math.max(2, Math.abs(dx));
+      const h = Math.max(2, Math.abs(dy));
+      ms.shape = {
+        ...ms.shape,
+        x,
+        y,
+        width: w,
+        height: h,
+        points:
+          ms.shape.shapeType === 'line' || ms.shape.shapeType === 'arrow'
+            ? [
+                { x: ms.startX, y: ms.startY },
+                { x: ms.startX + dx, y: ms.startY + dy },
+              ]
+            : undefined,
+      };
+      scheduleActiveRender();
+      return;
+    }
+
+    // 6. Active Laser Pointer
+    if (activeLaserRef.current) {
+      activeLaserRef.current.points.push({ x: world.x, y: world.y, t: now });
+      scheduleActiveRender();
+      return;
+    }
+
+    // 7. Active Ink Stroke (Real-time 0-100% Stabilization + Windows Ink Coalesced & Predicted Capture + Hold-to-Snap)
+    if (activeStrokeRef.current && stabilizerRef.current) {
+      const stroke = activeStrokeRef.current;
+      const stabilizer = stabilizerRef.current;
+      const useHardwarePressure = activeStrokeUsesPenPressureRef.current;
+      const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
+      const baseTs = Date.now();
+
+      for (let idx = 0; idx < coalesced.length; idx++) {
+        const ce = coalesced[idx];
+        const w = screenToWorld(ce.clientX, ce.clientY);
+        const pVal =
+          useHardwarePressure && ce.pointerType === 'pen' && ce.pressure > 0
+            ? Math.max(0.02, Math.min(1, ce.pressure))
+            : 0.5;
+        const sampleTime =
+          typeof ce.timeStamp === 'number' && ce.timeStamp > 0
+            ? Math.round(ce.timeStamp)
+            : baseTs + idx;
+        stroke.points = stabilizer.addPoint({
+          x: w.x,
+          y: w.y,
+          p: pVal,
+          tx: ce.tiltX || 0,
+          ty: ce.tiltY || 0,
+          t: sampleTime,
+        });
+      }
+
+      // Windows Ink: feed OS-composited Delegated Ink Trail for near-zero stylus lag
+      // (skip at 100% straight-line mode so raw cursor trail doesn't disagree with the straight line)
+      const strokeSmoothness = stroke.smoothness ?? 0;
+      if (
+        inkPresenterRef.current &&
+        stroke.tool !== 'highlighter' &&
+        strokeSmoothness < 100 &&
+        !snappedShapePreviewRef.current
+      ) {
+        try {
+          inkPresenterRef.current.updateInkTrailStartPoint(e.nativeEvent, {
+            color: stroke.color,
+            diameter: Math.max(1.5, stroke.size * viewportRef.current.scale),
+          });
+        } catch {
+          // ignore unsupported color/pointer edge cases
+        }
+      }
+
+      // Capture transient predicted stylus points for instant visual lead (1%-99% stabilized mode only)
+      const predictedEvts =
+        strokeSmoothness > 0 && strokeSmoothness < 100
+          ? (
+              e.nativeEvent as PointerEvent & { getPredictedEvents?: () => PointerEvent[] }
+            ).getPredictedEvents?.()
+          : undefined;
+      if (predictedEvts && predictedEvts.length > 0 && !snappedShapePreviewRef.current) {
+        const lastPt = stroke.points[stroke.points.length - 1];
+        predictedPointsRef.current = predictedEvts.slice(0, 2).map((pe) => {
+          const pw = screenToWorld(pe.clientX, pe.clientY);
+          return {
+            x: pw.x,
+            y: pw.y,
+            p:
+              useHardwarePressure && pe.pointerType === 'pen' && pe.pressure > 0
+                ? Math.max(0.02, Math.min(1, pe.pressure))
+                : lastPt.p,
+            tx: pe.tiltX || lastPt.tx,
+            ty: pe.tiltY || lastPt.ty,
+            t: Date.now(),
+          };
+        });
+      } else {
+        predictedPointsRef.current = [];
+      }
+
+      // Always-ON Hold-to-Snap shape recognition (disabled in 100% straight-line mode)
+      if (strokeSmoothness < 100) {
+        const latest = stroke.points[stroke.points.length - 1];
+        const anchor = holdAnchorRef.current ?? latest;
+        const screenMoveFromAnchor =
+          Math.hypot(latest.x - anchor.x, latest.y - anchor.y) * viewportRef.current.scale;
+
+        if (screenMoveFromAnchor > 7.5) {
+          holdAnchorRef.current = { x: latest.x, y: latest.y };
+          snappedShapePreviewRef.current = null;
+          snappedDebugRef.current = null;
+          clearHoldTimer();
+
+          if (stroke.tool !== 'highlighter' && stroke.points.length >= 6) {
+            holdTimerRef.current = window.setTimeout(() => {
+              if (!activeStrokeRef.current) return;
+              const res = analyzeStrokeShape(activeStrokeRef.current, shapeConfigRef.current);
+              snappedDebugRef.current = res.debug;
+              onShapeAnalysisRef.current?.(res.debug);
+              if (res.shape) {
+                snappedShapePreviewRef.current = res.shape;
+                scheduleActiveRender();
+              }
+            }, 340);
+          }
+        }
+      }
+
+      scheduleActiveRender();
+      return;
+    }
+
+    // Hovering cursor preview repaint (only on pointer movement)
+    scheduleActiveRender();
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    clearHoldTimer();
+    holdAnchorRef.current = null;
+    predictedPointsRef.current = [];
+
+    if (panStateRef.current) {
+      panStateRef.current = null;
+      scheduleActiveRender();
+      return;
+    }
+
+    if (eraseSessionRef.current) {
+      const sess = eraseSessionRef.current;
+      eraseSessionRef.current = null;
+      if (sess.dirty) {
+        onCommitContent(
+          contentRef.current,
+          sess.mode === 'stroke-eraser' ? 'Erase Stroke' : 'Partial Erase',
+          sess.initialContent
+        );
+      }
+      scheduleActiveRender();
+      return;
+    }
+
+    if (transformSessionRef.current) {
+      const sess = transformSessionRef.current;
+      transformSessionRef.current = null;
+      onCommitContent(contentRef.current, `Transform (${sess.handle})`, sess.initialContent);
+      scheduleActiveRender();
+      return;
+    }
+
+    if (lassoPointsRef.current.length > 0) {
+      const pts = lassoPointsRef.current;
+      lassoPointsRef.current = [];
+      let selected: SelectedObjectRef[] = [];
+      if (pts.length > 2) {
+        selected = selectObjectsInPolygon(contentRef.current, pts);
+      }
+      // Tap/click fallback in Lasso mode: clicking directly on an image or object selects it
+      if (selected.length === 0 && pts.length <= 4) {
+        const hit = hitTestTopObject(
+          contentRef.current,
+          pts[0].x,
+          pts[0].y,
+          12 / viewportRef.current.scale
+        );
+        if (hit) {
+          selected = expandGroupSelection(contentRef.current, [hit]);
+        }
+      }
+      onSelectionChange(selected);
+      if (selected.length > 0) {
+        onNotify(`Selected ${selected.length} object${selected.length === 1 ? '' : 's'}`);
+      }
+      scheduleActiveRender();
+      return;
+    }
+
+    if (manualShapeRef.current) {
+      const sh = manualShapeRef.current.shape;
+      manualShapeRef.current = null;
+      if (sh.width > 6 || sh.height > 6) {
+        const next: PageContentData = {
+          ...contentRef.current,
+          shapes: [...contentRef.current.shapes, sh],
+        };
+        onCommitContent(next, `Draw ${sh.shapeType}`);
+      }
+      scheduleActiveRender();
+      return;
+    }
+
+    if (activeLaserRef.current) {
+      laserTrailsRef.current.push(activeLaserRef.current);
+      activeLaserRef.current = null;
+      scheduleActiveRender();
+      return;
+    }
+
+    if (activeStrokeRef.current) {
+      const stroke = activeStrokeRef.current;
+      const stabilizer = stabilizerRef.current;
+      const useHardwarePressure = activeStrokeUsesPenPressureRef.current;
+
+      if (stabilizer) {
+        const upWorld = screenToWorld(e.clientX, e.clientY);
+        const lastP = stroke.points[stroke.points.length - 1]?.p ?? 0.5;
+        const upPressure =
+          useHardwarePressure && e.pointerType === 'pen' && e.pressure > 0
+            ? Math.max(0.02, Math.min(1, e.pressure))
+            : useHardwarePressure
+              ? lastP
+              : 0.5;
+        const finalized = stabilizer.finalize({
+          x: upWorld.x,
+          y: upWorld.y,
+          p: upPressure,
+          tx: e.tiltX || 0,
+          ty: e.tiltY || 0,
+          t: Date.now(),
+        });
+        stroke.points = finalized.points;
+        // Preserve untouched raw input separately for non-destructive editing/recovery
+        stroke.rawPoints = finalized.rawPoints;
+      }
+
+      stroke.bounds = computeStrokeBounds(stroke.points, stroke.size + 4);
+      activeStrokeRef.current = null;
+      stabilizerRef.current = null;
+
+      const snapped = snappedShapePreviewRef.current;
+      const snappedDebug = snappedDebugRef.current;
+      snappedShapePreviewRef.current = null;
+      snappedDebugRef.current = null;
+
+      if (snapped) {
+        // Two-step history: store intermediate handwritten stroke state so Undo restores the original handwritten stroke!
+        const withRawStroke: PageContentData = {
+          ...contentRef.current,
+          strokes: [...contentRef.current.strokes, stroke],
+        };
+        const withSnappedShape: PageContentData = {
+          ...contentRef.current,
+          shapes: [...contentRef.current.shapes, snapped],
+        };
+        onCommitContent(withSnappedShape, `Snap to ${snapped.shapeType}`, withRawStroke);
+        if (snappedDebug) {
+          onShapeConvertedRef.current?.(snapped, snappedDebug);
+        } else {
+          onNotify(`Snapped to ${snapped.shapeType} (Ctrl+Z restores handwriting)`);
+        }
+      } else {
+        const next: PageContentData = {
+          ...contentRef.current,
+          strokes: [...contentRef.current.strokes, stroke],
+        };
+        onCommitContent(next, `Draw ${stroke.tool}`);
+
+        // In Debug Mode, also analyze normal lifted strokes passively (without converting)
+        if (
+          shapeDebugModeRef.current &&
+          stroke.tool !== 'highlighter' &&
+          (stroke.smoothness ?? 0) < 100 &&
+          stroke.points.length >= 6
+        ) {
+          const passive = analyzeStrokeShape(stroke, shapeConfigRef.current);
+          onShapeAnalysisRef.current?.(passive.debug);
+        }
+      }
+      scheduleActiveRender();
+    }
+  };
+
+  // Smooth wheel pan & Ctrl/Pinch zoom centered on cursor
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const vp = viewportRef.current;
+    if (e.ctrlKey || e.metaKey) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const factor = Math.exp(-e.deltaY * 0.0025);
+      const nextScale = Math.max(0.15, Math.min(5, vp.scale * factor));
+      const worldX = (mx - vp.x) / vp.scale;
+      const worldY = (my - vp.y) / vp.scale;
+      onViewportChange({
+        scale: nextScale,
+        x: mx - worldX * nextScale,
+        y: my - worldY * nextScale,
+      });
+    } else {
+      onViewportChange({
+        ...vp,
+        x: vp.x - e.deltaX,
+        y: vp.y - e.deltaY,
+      });
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'));
+    if (files.length > 0) {
+      const w = screenToWorld(e.clientX, e.clientY);
+      onDropImageFiles(files, w.x, w.y);
+    }
+  };
+
+  const selectedTextIds = new Set(selectedRefs.filter((r) => r.kind === 'text').map((r) => r.id));
+
+  const isCustomCanvasCursor =
+    activeTool === 'pen' ||
+    activeTool === 'pencil' ||
+    activeTool === 'fountain' ||
+    activeTool === 'brush' ||
+    activeTool === 'highlighter' ||
+    activeTool === 'laser' ||
+    activeTool === 'stroke-eraser' ||
+    activeTool === 'partial-eraser';
+
+  const activeHoverHandle = selectedRefs.length > 0 ? hoveredHandle : null;
+  const handleCursorClass =
+    activeHoverHandle === 'nw' || activeHoverHandle === 'se'
+      ? 'cursor-nwse-resize'
+      : activeHoverHandle === 'ne' || activeHoverHandle === 'sw'
+        ? 'cursor-nesw-resize'
+        : activeHoverHandle === 'n' || activeHoverHandle === 's'
+          ? 'cursor-ns-resize'
+          : activeHoverHandle === 'e' || activeHoverHandle === 'w'
+            ? 'cursor-ew-resize'
+            : activeHoverHandle === 'rotate'
+              ? 'cursor-grab active:cursor-grabbing'
+              : activeHoverHandle === 'move'
+                ? 'cursor-move'
+                : null;
+
+  const cursorClass =
+    spacePressed || activeTool === 'pan'
+      ? 'cursor-grab active:cursor-grabbing'
+      : handleCursorClass
+        ? handleCursorClass
+        : activeTool === 'text'
+          ? 'cursor-text'
+          : activeTool === 'select'
+            ? 'cursor-default'
+            : isCustomCanvasCursor
+              ? 'cursor-none'
+              : 'cursor-crosshair';
+
+  return (
+    <div
+      ref={containerRef}
+      onWheel={handleWheel}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
+      className="relative flex-1 h-full overflow-hidden canvas-no-touch"
+    >
+      {/* Layer 1: Infinite Sketchpad Paper */}
+      <canvas
+        ref={bgCanvasRef}
+        className="absolute inset-0 w-full h-full pointer-events-none"
+      />
+
+      {/* Layer 2: Committed Images, Highlighters, Ink, Shapes */}
+      <canvas
+        ref={committedCanvasRef}
+        className="absolute inset-0 w-full h-full pointer-events-none"
+      />
+
+      {/* Layer 3: Active Live Ink, Laser, Lasso, Selection Handles */}
+      <canvas
+        ref={activeCanvasRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerLeave={() => {
+          cursorWorldRef.current = null;
+          if (hoveredHandleRef.current !== null) {
+            hoveredHandleRef.current = null;
+            setHoveredHandle(null);
+          }
+          scheduleActiveRender();
+        }}
+        className={`absolute inset-0 w-full h-full canvas-no-touch ${cursorClass}`}
+      />
+
+      {/* Layer 4: Editable Rich Text Boxes */}
+      <TextBoxOverlay
+        textBoxes={content.textBoxes}
+        viewport={viewport}
+        activeTool={activeTool}
+        editingTextId={editingTextId}
+        selectedTextIds={selectedTextIds}
+        readOnly={false}
+        onSelectText={(id) => onSelectionChange([{ kind: 'text', id }])}
+        onStartEdit={(id) => setEditingTextId(id)}
+        onStopEdit={() => setEditingTextId(null)}
+        onChangeTextBox={(id, patch, commit) => {
+          const next: PageContentData = {
+            ...contentRef.current,
+            textBoxes: contentRef.current.textBoxes.map((tb) =>
+              tb.id === id ? { ...tb, ...patch } : tb
+            ),
+          };
+          if (commit) onCommitContent(next, 'Edit Text');
+          else onPreviewContent(next);
+        }}
+        onDeleteTextBox={(id) => {
+          const next: PageContentData = {
+            ...contentRef.current,
+            textBoxes: contentRef.current.textBoxes.filter((tb) => tb.id !== id),
+          };
+          onCommitContent(next, 'Delete Text Box');
+          setEditingTextId(null);
+        }}
+      />
+    </div>
+  );
+};

@@ -1,0 +1,13 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+# Local databases, build outputs & workspace metadata
+data/
+release/
+dist-server/
+.aistudio/

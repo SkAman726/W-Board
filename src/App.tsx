@@ -1,0 +1,2216 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createStarterData, DEFAULT_DRAWING_SETTINGS, DEFAULT_PREFERENCES } from './lib/defaults';
+import {
+  bootstrapLocalStorage,
+  createLocalBackupOnDisk,
+  deletePageContentLocal,
+  loadPageContentLocal,
+  persistHierarchy,
+  persistPageContentLocal,
+  persistSettingsLocal,
+} from './lib/localStore';
+import { matchShortcut } from './lib/shortcuts';
+import { PageHistoryManager } from './engine/history';
+import { computeStrokeBounds } from './engine/inkRenderer';
+import {
+  exportNotebookAsPDF,
+  exportNotebookBackup,
+  exportPageAsPDF,
+  exportPageAsPNG,
+  importPdfPagesAsImages,
+  uploadImageAsset,
+} from './engine/exportImport';
+import {
+  extractObjectsByRefs,
+  getMaxZIndex,
+  getPageContentBounds,
+  getSelectionBounds,
+  rotateSelectedObjects,
+} from './engine/spatialIndex';
+import { MinimalTopBar } from './components/MinimalTopBar';
+import { HomeScreen } from './components/HomeScreen';
+import { RadialToolWheel } from './components/RadialToolWheel';
+import { Sidebar } from './components/Sidebar';
+import { SelectionBar } from './components/SelectionBar';
+import { CanvasWorkspace } from './components/CanvasWorkspace';
+import { ShapeDebugPanel } from './components/ShapeDebugPanel';
+import { DrawingSettingsModal } from './components/DrawingSettingsModal';
+import {
+  DEFAULT_SHAPE_RECOGNITION_CONFIG,
+  type ShapeClassificationDebug,
+  type ShapeRecognitionConfig,
+} from './engine/shapeRecognition';
+import {
+  ConfirmModal,
+  ExportImportModal,
+  GlobalSearchModal,
+  ShortcutsModal,
+} from './components/Modals';
+import type {
+  AppPreferences,
+  CanvasToolType,
+  DrawingSettings,
+  ImageObject,
+  Notebook,
+  NotebookBackupArchive,
+  PageContentData,
+  PageMeta,
+  PenPreset,
+  Section,
+  SelectedObjectRef,
+  ShapeType,
+  StrokeObject,
+  TextBoxObject,
+  ViewportTransform,
+  Workspace,
+} from './types';
+
+const PREFS_STORAGE_KEY = 'skribble_preferences_v2';
+const LOCAL_OWNER_ID = 'local';
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function mergePreferences(parsed?: Partial<AppPreferences> | null): AppPreferences {
+  if (!parsed) return DEFAULT_PREFERENCES;
+  return {
+    ...DEFAULT_PREFERENCES,
+    ...parsed,
+    // Palm rejection & auto shape recognition are permanently enabled
+    palmRejection: true,
+    autoShapeRecognition: true,
+    preferredEraserTool:
+      parsed.preferredEraserTool === 'partial-eraser' ? 'partial-eraser' : 'stroke-eraser',
+    toolbar: { ...DEFAULT_PREFERENCES.toolbar, ...(parsed.toolbar || {}) },
+    shortcuts: { ...DEFAULT_PREFERENCES.shortcuts, ...(parsed.shortcuts || {}) },
+    drawing: { ...DEFAULT_DRAWING_SETTINGS, ...(parsed.drawing || {}) },
+  };
+}
+
+function loadSavedPreferences(): AppPreferences {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFERENCES;
+    return mergePreferences(JSON.parse(raw) as Partial<AppPreferences>);
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
+}
+
+export default function App() {
+  // Preferences & View state (Home Gallery <-> Infinite Writing Canvas)
+  const [prefs, setPrefs] = useState<AppPreferences>(loadSavedPreferences);
+  const [activeView, setActiveView] = useState<'home' | 'editor'>('home');
+  const [pagesDrawerOpen, setPagesDrawerOpen] = useState(false);
+  const [isLoadingData, setIsLoadingData] = useState(true);
+
+  // Notebook Hierarchy state
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [sections, setSections] = useState<Section[]>([]);
+  const [pages, setPages] = useState<PageMeta[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState('');
+  const [activeNotebookId, setActiveNotebookId] = useState('');
+  const [activeSectionId, setActiveSectionId] = useState('');
+  const [activePageId, setActivePageId] = useState('');
+
+  // Page contents cache & infinite viewport
+  const [contentsCache, setContentsCache] = useState<Record<string, PageContentData>>({});
+  const [viewport, setViewport] = useState<ViewportTransform>({ x: 0, y: 0, scale: 1 });
+
+  // Active Tool State (initialized from persistent default pen settings)
+  const [activeTool, setActiveTool] = useState<CanvasToolType>('pen');
+  const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PREFERENCES.penPresets[0].id);
+  const [color, setColor] = useState(() => prefs.drawing.defaultPenColor);
+  const [size, setSize] = useState(() => prefs.drawing.defaultPenSize);
+  const [opacity, setOpacity] = useState(() => prefs.drawing.defaultPenOpacity);
+  const [pencilTextured, setPencilTextured] = useState(true);
+  const [eraserSize, setEraserSize] = useState(20);
+  const [manualShapeType, setManualShapeType] = useState<ShapeType>('rectangle');
+
+  // Selection & Clipboard
+  const [selectedRefs, setSelectedRefs] = useState<SelectedObjectRef[]>([]);
+  const objectClipboardRef = useRef<{
+    strokes: StrokeObject[];
+    shapes: PageContentData['shapes'];
+    textBoxes: TextBoxObject[];
+    images: ImageObject[];
+  } | null>(null);
+
+  // History Manager
+  const historyRef = useRef(new PageHistoryManager());
+  const [, setHistoryTick] = useState(0);
+
+  // Modals & Busy States
+  const [openModal, setOpenModal] = useState<null | 'search' | 'export' | 'shortcuts' | 'drawing'>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const [busyExport, setBusyExport] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Corner-Based Shape Recognition config, optional debug telemetry, and Accept/Reject prompt
+  const [shapeConfig, setShapeConfig] = useState<ShapeRecognitionConfig>(DEFAULT_SHAPE_RECOGNITION_CONFIG);
+  const [shapeDebugMode, setShapeDebugMode] = useState(false);
+  const [lastShapeDebug, setLastShapeDebug] = useState<ShapeClassificationDebug | null>(null);
+  const [pendingShapeBanner, setPendingShapeBanner] = useState<{
+    shapeId: string;
+    shapeType: ShapeType;
+    confidence: number;
+  } | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const shapeBannerTimerRef = useRef<number | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Persist preferences locally (localStorage + SQLite) & sync HTML dark class + Electron GPU mode
+  const didBootstrapSettingsRef = useRef(false);
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // ignore storage quota errors
+    }
+    if (didBootstrapSettingsRef.current) {
+      persistSettingsLocal(prefs);
+    }
+    const root = document.documentElement;
+    if (prefs.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    const desktopBridge = (
+      window as Window & {
+        noteflowDesktop?: { setSoftwareFallback?: (enabled: boolean) => void };
+      }
+    ).noteflowDesktop;
+    desktopBridge?.setSoftwareFallback?.(prefs.drawing.renderingMode === 'software-fallback');
+  }, [prefs]);
+
+  // Load workspace hierarchy & settings from local SQLite (with automatic IndexedDB migration & offline fallback)
+  useEffect(() => {
+    let cancelled = false;
+
+    const bootstrapData = async () => {
+      setIsLoadingData(true);
+      try {
+        const boot = await bootstrapLocalStorage();
+        if (cancelled) return;
+
+        if (boot.settings) {
+          const merged = mergePreferences(boot.settings);
+          setPrefs(merged);
+          setColor(merged.drawing.defaultPenColor);
+          setSize(merged.drawing.defaultPenSize);
+          setOpacity(merged.drawing.defaultPenOpacity);
+        }
+        didBootstrapSettingsRef.current = true;
+
+        const local = boot.hierarchy;
+        const allContents = boot.contents;
+
+        if (local && local.workspaces.length > 0 && local.notebooks.length > 0) {
+          const normalizedPages: PageMeta[] = local.pages.map((p) => ({
+            ...p,
+            pageMode: 'infinite',
+            templateId: 'none',
+          }));
+          setWorkspaces(local.workspaces);
+          setNotebooks(local.notebooks);
+          setSections(local.sections);
+          setPages(normalizedPages);
+          setContentsCache(allContents);
+          const ws0 = local.workspaces[0];
+          const nb0 = local.notebooks.find((n) => n.workspaceId === ws0.id) || local.notebooks[0];
+          const sec0 = local.sections.find((s) => s.notebookId === nb0?.id) || local.sections[0];
+          const activeNonDeleted = normalizedPages.filter((p) => !p.deletedAt);
+          const pg0 = activeNonDeleted.find((p) => p.sectionId === sec0?.id) || activeNonDeleted[0];
+          setActiveWorkspaceId(ws0?.id || '');
+          setActiveNotebookId(nb0?.id || '');
+          setActiveSectionId(sec0?.id || '');
+          setActivePageId(pg0?.id || '');
+        } else {
+          const starter = createStarterData(LOCAL_OWNER_ID);
+          setWorkspaces(starter.workspaces);
+          setNotebooks(starter.notebooks);
+          setSections(starter.sections);
+          setPages(starter.pages);
+          setContentsCache(starter.contents);
+          setActiveWorkspaceId(starter.workspaces[0].id);
+          setActiveNotebookId(starter.notebooks[0].id);
+          setActiveSectionId(starter.sections[0].id);
+          setActivePageId(starter.pages[0].id);
+          persistHierarchy({
+            workspaces: starter.workspaces,
+            notebooks: starter.notebooks,
+            sections: starter.sections,
+            pages: starter.pages,
+          });
+          for (const c of Object.values(starter.contents)) {
+            persistPageContentLocal(c, true);
+          }
+        }
+      } catch (err) {
+        console.error('Bootstrap error:', err);
+        didBootstrapSettingsRef.current = true;
+        const starter = createStarterData(LOCAL_OWNER_ID);
+        setWorkspaces(starter.workspaces);
+        setNotebooks(starter.notebooks);
+        setSections(starter.sections);
+        setPages(starter.pages);
+        setContentsCache(starter.contents);
+        setActiveWorkspaceId(starter.workspaces[0].id);
+        setActiveNotebookId(starter.notebooks[0].id);
+        setActiveSectionId(starter.sections[0].id);
+        setActivePageId(starter.pages[0].id);
+      } finally {
+        if (!cancelled) setIsLoadingData(false);
+      }
+    };
+
+    bootstrapData();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const activePage: PageMeta | null = useMemo(
+    () => pages.find((p) => p.id === activePageId) || null,
+    [pages, activePageId]
+  );
+
+  const activeNotebook = useMemo(
+    () => notebooks.find((n) => n.id === (activePage?.notebookId || activeNotebookId)) || null,
+    [notebooks, activePage, activeNotebookId]
+  );
+
+  // Load active page content on page switch
+  useEffect(() => {
+    if (!activePageId) return;
+    if (contentsCache[activePageId]) return;
+
+    let cancelled = false;
+    const loadContent = async () => {
+      try {
+        const loaded = await loadPageContentLocal(activePageId);
+        if (cancelled) return;
+        setContentsCache((prev) => ({
+          ...prev,
+          [activePageId]: loaded || {
+            pageId: activePageId,
+            strokes: [],
+            shapes: [],
+            textBoxes: [],
+            images: [],
+          },
+        }));
+      } catch (err) {
+        console.error('Failed to load page content:', err);
+      }
+    };
+    loadContent();
+    return () => {
+      cancelled = true;
+    };
+  }, [activePageId, contentsCache]);
+
+  const activeContent: PageContentData = useMemo(
+    () =>
+      contentsCache[activePageId] || {
+        pageId: activePageId,
+        strokes: [],
+        shapes: [],
+        textBoxes: [],
+        images: [],
+      },
+    [contentsCache, activePageId]
+  );
+
+  // Automatically persist hierarchy to SQLite + IndexedDB
+  useEffect(() => {
+    if (isLoadingData || workspaces.length === 0) return;
+    persistHierarchy({ workspaces, notebooks, sections, pages });
+  }, [workspaces, notebooks, sections, pages, isLoadingData]);
+
+  // Automatically persist current viewport position per page so notes always resume where you left off
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+
+  useEffect(() => {
+    if (activeView !== 'editor' || !activePageId || isLoadingData) return;
+    const timer = window.setTimeout(() => {
+      setPages((prev) =>
+        prev.map((p) => {
+          if (p.id !== activePageId) return p;
+          const prevVp = p.lastViewport;
+          if (
+            prevVp &&
+            Math.abs(prevVp.x - viewport.x) < 1 &&
+            Math.abs(prevVp.y - viewport.y) < 1 &&
+            Math.abs(prevVp.scale - viewport.scale) < 0.005
+          ) {
+            return p;
+          }
+          return { ...p, lastViewport: { ...viewport } };
+        })
+      );
+    }, 320);
+    return () => clearTimeout(timer);
+  }, [viewport, activePageId, activeView, isLoadingData]);
+
+  // Persist active page content to SQLite + IndexedDB
+  const persistPageContent = useCallback((next: PageContentData) => {
+    persistPageContentLocal(next);
+  }, []);
+
+  // Commit page content change into Undo/Redo stack + autosave content, timestamp & viewport
+  const handleCommitContent = useCallback(
+    (nextContent: PageContentData, label: string, extraPreviousState?: PageContentData) => {
+      if (!activePageId) return;
+      const currentSnapshot = contentsCache[activePageId] || activeContent;
+
+      if (extraPreviousState) {
+        historyRef.current.push(activePageId, { label: `${label} (before)`, content: currentSnapshot });
+        historyRef.current.push(activePageId, { label, content: extraPreviousState });
+      } else {
+        historyRef.current.push(activePageId, { label, content: currentSnapshot });
+      }
+
+      const now = Date.now();
+      setContentsCache((prev) => ({ ...prev, [activePageId]: nextContent }));
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === activePageId
+            ? { ...p, updatedAt: now, lastViewport: { ...viewportRef.current } }
+            : p
+        )
+      );
+      setHistoryTick((t) => t + 1);
+      persistPageContent(nextContent);
+    },
+    [activePageId, contentsCache, activeContent, persistPageContent]
+  );
+
+  // Compute the ideal resumption viewport for any note so previously written notes NEVER open blank
+  const computeResumeViewport = useCallback(
+    (pg: PageMeta, content?: PageContentData): ViewportTransform => {
+      const bounds = content ? getPageContentBounds(content) : null;
+      if (pg.lastViewport) {
+        // Verify saved viewport is sane; if note has content and saved viewport looks completely off-content, still trust user's saved scroll position
+        return { ...pg.lastViewport };
+      }
+      if (bounds) {
+        const bw = bounds.maxX - bounds.minX;
+        const bh = bounds.maxY - bounds.minY;
+        const viewW = Math.max(320, window.innerWidth);
+        const viewH = Math.max(320, window.innerHeight - 40);
+        // Frame at 100% zoom positioned where the user's writing is (or at the bottom edge of long notes so they can continue writing right below)
+        const targetX =
+          bw < viewW - 120
+            ? Math.round((viewW - bw) / 2 - bounds.minX)
+            : Math.round(64 - bounds.minX);
+        const targetY =
+          bh < viewH * 0.72
+            ? Math.round(64 - bounds.minY)
+            : Math.round(viewH * 0.68 - bounds.maxY);
+        return { x: targetX, y: targetY, scale: 1 };
+      }
+      return { x: 0, y: 0, scale: 1 };
+    },
+    []
+  );
+
+  // Open any note directly into the writing canvas right where the user left off
+  const openNoteInEditor = useCallback(
+    async (pageId: string) => {
+      const target = pages.find((p) => p.id === pageId && !p.deletedAt);
+      if (!target) return;
+
+      // Flush viewport of the note we're leaving
+      if (activeView === 'editor' && activePageId && activePageId !== pageId) {
+        const leavingVp = { ...viewportRef.current };
+        setPages((prev) =>
+          prev.map((p) => (p.id === activePageId ? { ...p, lastViewport: leavingVp } : p))
+        );
+      }
+
+      // Ensure note content is loaded before entering editor so existing ink appears immediately
+      let content = contentsCache[pageId];
+      if (!content) {
+        const loaded = await loadPageContentLocal(pageId);
+        content = loaded || { pageId, strokes: [], shapes: [], textBoxes: [], images: [] };
+        setContentsCache((prev) => ({ ...prev, [pageId]: content! }));
+      }
+
+      const resumeVp = computeResumeViewport(target, content);
+      const now = Date.now();
+
+      setActiveNotebookId(target.notebookId);
+      setActiveSectionId(target.sectionId);
+      setActivePageId(target.id);
+      setViewport(resumeVp);
+      setSelectedRefs([]);
+      setPagesDrawerOpen(false);
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === target.id ? { ...p, lastOpenedAt: now, lastViewport: resumeVp } : p
+        )
+      );
+      setActiveView('editor');
+    },
+    [pages, activeView, activePageId, contentsCache, computeResumeViewport]
+  );
+
+  // Return from writing canvas to Home Screen (flushing current viewport & autosave)
+  const handleGoHome = useCallback(() => {
+    if (activePageId) {
+      const currentVp = { ...viewportRef.current };
+      const currentContent = contentsCache[activePageId];
+      if (currentContent) {
+        persistPageContentLocal(currentContent, true);
+      }
+      setPages((prev) =>
+        prev.map((p) => (p.id === activePageId ? { ...p, lastViewport: currentVp } : p))
+      );
+    }
+    setSelectedRefs([]);
+    setPagesDrawerOpen(false);
+    setActiveView('home');
+  }, [activePageId, contentsCache]);
+
+  const handlePreviewContent = useCallback(
+    (nextContent: PageContentData) => {
+      if (!activePageId) return;
+      setContentsCache((prev) => ({ ...prev, [activePageId]: nextContent }));
+    },
+    [activePageId]
+  );
+
+  // Undo & Redo handlers
+  const handleUndo = useCallback(() => {
+    if (!activePageId || !activePage) return;
+    const prevEntry = historyRef.current.undo(activePageId, {
+      label: 'Current',
+      content: activeContent,
+      paperMeta: {
+        backgroundColor: activePage.backgroundColor,
+        paperStyle: activePage.paperStyle,
+        pageMode: 'infinite',
+        pageSize: activePage.pageSize,
+        orientation: activePage.orientation,
+        templateId: 'none',
+      },
+    });
+    if (!prevEntry) return;
+    setContentsCache((prev) => ({ ...prev, [activePageId]: prevEntry.content }));
+    if (prevEntry.paperMeta) {
+      setPages((prev) =>
+        prev.map((p) => (p.id === activePageId ? { ...p, ...prevEntry.paperMeta, updatedAt: Date.now() } : p))
+      );
+    }
+    setSelectedRefs([]);
+    setHistoryTick((t) => t + 1);
+    persistPageContent(prevEntry.content);
+  }, [activePageId, activePage, activeContent, persistPageContent]);
+
+  const handleRedo = useCallback(() => {
+    if (!activePageId || !activePage) return;
+    const nextEntry = historyRef.current.redo(activePageId, {
+      label: 'Current',
+      content: activeContent,
+      paperMeta: {
+        backgroundColor: activePage.backgroundColor,
+        paperStyle: activePage.paperStyle,
+        pageMode: 'infinite',
+        pageSize: activePage.pageSize,
+        orientation: activePage.orientation,
+        templateId: 'none',
+      },
+    });
+    if (!nextEntry) return;
+    setContentsCache((prev) => ({ ...prev, [activePageId]: nextEntry.content }));
+    if (nextEntry.paperMeta) {
+      setPages((prev) =>
+        prev.map((p) => (p.id === activePageId ? { ...p, ...nextEntry.paperMeta, updatedAt: Date.now() } : p))
+      );
+    }
+    setSelectedRefs([]);
+    setHistoryTick((t) => t + 1);
+    persistPageContent(nextEntry.content);
+  }, [activePageId, activePage, activeContent, persistPageContent]);
+
+  // --- Color & Pen Preset Helpers ---
+  const handleChangeColor = useCallback((hex: string) => {
+    setColor(hex);
+    setActivePresetId(null);
+    setPrefs((prev) => ({
+      ...prev,
+      recentColors: [hex, ...prev.recentColors.filter((c) => c.toUpperCase() !== hex.toUpperCase())].slice(0, 12),
+    }));
+  }, []);
+
+  const handleSelectTool = useCallback((tool: CanvasToolType) => {
+    setActiveTool(tool);
+    if (tool === 'stroke-eraser' || tool === 'partial-eraser') {
+      setPrefs((prev) =>
+        prev.preferredEraserTool === tool ? prev : { ...prev, preferredEraserTool: tool }
+      );
+    } else if (tool === 'highlighter') {
+      setSize((s) => (s < 14 ? 22 : s));
+      setOpacity((o) => (o > 0.6 ? 0.36 : o));
+    } else if (tool === 'pen' || tool === 'fountain') {
+      setSize((s) => (s > 16 ? 4.5 : s));
+      setOpacity(1);
+    } else if (tool === 'pencil') {
+      setSize((s) => (s > 14 ? 4.5 : s));
+      setOpacity(0.85);
+    } else if (tool === 'brush') {
+      setSize((s) => (s < 6 ? 10 : s));
+      setOpacity(0.92);
+    }
+  }, []);
+
+  const handleSelectPreset = useCallback((preset: PenPreset) => {
+    setActiveTool(preset.tool);
+    setActivePresetId(preset.id);
+    setColor(preset.color);
+    setSize(preset.size);
+    setOpacity(preset.opacity);
+    if (preset.textured !== undefined) setPencilTextured(preset.textured);
+  }, []);
+
+  const handleUpdateDrawingSettings = useCallback((next: DrawingSettings) => {
+    setPrefs((prev) => ({ ...prev, drawing: next }));
+  }, []);
+
+  // --- Image Insertion ---
+  const insertImagesAt = useCallback(
+    async (files: File[], worldX: number, worldY: number) => {
+      if (!activePageId) return;
+      let offset = 0;
+      const added: ImageObject[] = [];
+      let z = getMaxZIndex(activeContent);
+      for (const file of files) {
+        try {
+          const uploaded = await uploadImageAsset(file);
+          const maxW = 460;
+          const scale = uploaded.naturalWidth > maxW ? maxW / uploaded.naturalWidth : 1;
+          added.push({
+            id: makeId('img'),
+            x: worldX + offset,
+            y: worldY + offset,
+            width: Math.round(uploaded.naturalWidth * scale),
+            height: Math.round(uploaded.naturalHeight * scale),
+            rotation: 0,
+            assetUrl: uploaded.url,
+            naturalWidth: uploaded.naturalWidth,
+            naturalHeight: uploaded.naturalHeight,
+            crop: { x: 0, y: 0, w: 1, h: 1 },
+            opacity: 1,
+            zIndex: ++z,
+          });
+          offset += 24;
+        } catch (err) {
+          console.error('Image insert failed:', err);
+          notify('Failed to insert image.');
+        }
+      }
+      if (added.length > 0) {
+        const next: PageContentData = {
+          ...activeContent,
+          images: [...activeContent.images, ...added],
+        };
+        handleCommitContent(next, 'Insert Image');
+        setSelectedRefs(added.map((im) => ({ kind: 'image', id: im.id })));
+        setActiveTool('select');
+        notify(`Inserted ${added.length} image${added.length === 1 ? '' : 's'} — drag corners to resize`);
+      }
+    },
+    [activePageId, activeContent, handleCommitContent, notify]
+  );
+
+  // --- Selection Editing Operations ---
+  const deleteSelection = useCallback(() => {
+    if (selectedRefs.length === 0) return;
+    const setIds = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+    const next: PageContentData = {
+      ...activeContent,
+      strokes: activeContent.strokes.filter((s) => !setIds.has(`stroke:${s.id}`)),
+      shapes: activeContent.shapes.filter((s) => !setIds.has(`shape:${s.id}`)),
+      textBoxes: activeContent.textBoxes.filter((t) => !setIds.has(`text:${t.id}`)),
+      images: activeContent.images.filter((i) => !setIds.has(`image:${i.id}`)),
+    };
+    handleCommitContent(next, 'Delete Selection');
+    setSelectedRefs([]);
+  }, [selectedRefs, activeContent, handleCommitContent]);
+
+  const copySelection = useCallback(() => {
+    if (selectedRefs.length === 0) return;
+    objectClipboardRef.current = structuredClone(extractObjectsByRefs(activeContent, selectedRefs));
+    notify(`Copied ${selectedRefs.length} object${selectedRefs.length === 1 ? '' : 's'}`);
+  }, [selectedRefs, activeContent, notify]);
+
+  const pasteObjects = useCallback(() => {
+    if (!objectClipboardRef.current) return;
+    const clip = structuredClone(objectClipboardRef.current);
+    let z = getMaxZIndex(activeContent);
+    const newRefs: SelectedObjectRef[] = [];
+
+    const strokes = clip.strokes.map((s) => {
+      const id = makeId('stroke');
+      newRefs.push({ kind: 'stroke', id });
+      return {
+        ...s,
+        id,
+        zIndex: ++z,
+        groupId: undefined,
+        points: s.points.map((p) => ({ ...p, x: p.x + 28, y: p.y + 28 })),
+        bounds: {
+          minX: s.bounds.minX + 28,
+          minY: s.bounds.minY + 28,
+          maxX: s.bounds.maxX + 28,
+          maxY: s.bounds.maxY + 28,
+        },
+      };
+    });
+    const shapes = clip.shapes.map((sh) => {
+      const id = makeId('shape');
+      newRefs.push({ kind: 'shape', id });
+      return {
+        ...sh,
+        id,
+        x: sh.x + 28,
+        y: sh.y + 28,
+        zIndex: ++z,
+        groupId: undefined,
+        points: sh.points?.map((p) => ({ x: p.x + 28, y: p.y + 28 })),
+      };
+    });
+    const textBoxes = clip.textBoxes.map((tb) => {
+      const id = makeId('text');
+      newRefs.push({ kind: 'text', id });
+      return { ...tb, id, x: tb.x + 28, y: tb.y + 28, zIndex: ++z, groupId: undefined };
+    });
+    const images = clip.images.map((im) => {
+      const id = makeId('img');
+      newRefs.push({ kind: 'image', id });
+      return { ...im, id, x: im.x + 28, y: im.y + 28, zIndex: ++z, groupId: undefined };
+    });
+
+    const next: PageContentData = {
+      ...activeContent,
+      strokes: [...activeContent.strokes, ...strokes],
+      shapes: [...activeContent.shapes, ...shapes],
+      textBoxes: [...activeContent.textBoxes, ...textBoxes],
+      images: [...activeContent.images, ...images],
+    };
+    handleCommitContent(next, 'Paste Objects');
+    setSelectedRefs(newRefs);
+  }, [activeContent, handleCommitContent]);
+
+  const duplicateSelection = useCallback(() => {
+    if (selectedRefs.length === 0) return;
+    objectClipboardRef.current = structuredClone(extractObjectsByRefs(activeContent, selectedRefs));
+    pasteObjects();
+  }, [selectedRefs, activeContent, pasteObjects]);
+
+  const groupSelection = useCallback(() => {
+    if (selectedRefs.length < 2) return;
+    const gid = makeId('grp');
+    const setIds = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+    const next: PageContentData = {
+      ...activeContent,
+      strokes: activeContent.strokes.map((s) => (setIds.has(`stroke:${s.id}`) ? { ...s, groupId: gid } : s)),
+      shapes: activeContent.shapes.map((s) => (setIds.has(`shape:${s.id}`) ? { ...s, groupId: gid } : s)),
+      textBoxes: activeContent.textBoxes.map((t) => (setIds.has(`text:${t.id}`) ? { ...t, groupId: gid } : t)),
+      images: activeContent.images.map((i) => (setIds.has(`image:${i.id}`) ? { ...i, groupId: gid } : i)),
+    };
+    handleCommitContent(next, 'Group Objects');
+    notify('Objects grouped');
+  }, [selectedRefs, activeContent, handleCommitContent, notify]);
+
+  const ungroupSelection = useCallback(() => {
+    if (selectedRefs.length === 0) return;
+    const setIds = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+    const next: PageContentData = {
+      ...activeContent,
+      strokes: activeContent.strokes.map((s) => (setIds.has(`stroke:${s.id}`) ? { ...s, groupId: undefined } : s)),
+      shapes: activeContent.shapes.map((s) => (setIds.has(`shape:${s.id}`) ? { ...s, groupId: undefined } : s)),
+      textBoxes: activeContent.textBoxes.map((t) => (setIds.has(`text:${t.id}`) ? { ...t, groupId: undefined } : t)),
+      images: activeContent.images.map((i) => (setIds.has(`image:${i.id}`) ? { ...i, groupId: undefined } : i)),
+    };
+    handleCommitContent(next, 'Ungroup Objects');
+    notify('Objects ungrouped');
+  }, [selectedRefs, activeContent, handleCommitContent, notify]);
+
+  const layerSelection = useCallback(
+    (dir: 'front' | 'back') => {
+      if (selectedRefs.length === 0) return;
+      const setIds = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+      const targetZ = dir === 'front' ? getMaxZIndex(activeContent) + 1 : 0;
+      const bump = dir === 'back' ? 1 : 0;
+      const next: PageContentData = {
+        ...activeContent,
+        strokes: activeContent.strokes.map((s) =>
+          setIds.has(`stroke:${s.id}`) ? { ...s, zIndex: targetZ } : { ...s, zIndex: s.zIndex + bump }
+        ),
+        shapes: activeContent.shapes.map((s) =>
+          setIds.has(`shape:${s.id}`) ? { ...s, zIndex: targetZ } : { ...s, zIndex: s.zIndex + bump }
+        ),
+        textBoxes: activeContent.textBoxes.map((t) =>
+          setIds.has(`text:${t.id}`) ? { ...t, zIndex: targetZ } : { ...t, zIndex: t.zIndex + bump }
+        ),
+        images: activeContent.images.map((i) =>
+          setIds.has(`image:${i.id}`) ? { ...i, zIndex: targetZ } : { ...i, zIndex: i.zIndex + bump }
+        ),
+      };
+      handleCommitContent(next, dir === 'front' ? 'Bring Forward' : 'Send Backward');
+    },
+    [selectedRefs, activeContent, handleCommitContent]
+  );
+
+  // --- Zoom & Fit Helpers ---
+  const zoomBy = useCallback((factor: number) => {
+    setViewport((vp) => ({
+      ...vp,
+      scale: Math.max(0.15, Math.min(5, vp.scale * factor)),
+    }));
+  }, []);
+
+  const fitToContent = useCallback(() => {
+    const availW = window.innerWidth - 80;
+    const availH = window.innerHeight - 96;
+    const bounds = getPageContentBounds(activeContent);
+    if (!bounds) {
+      setViewport({ x: 0, y: 0, scale: 1 });
+      return;
+    }
+    const bw = Math.max(200, bounds.maxX - bounds.minX + 120);
+    const bh = Math.max(200, bounds.maxY - bounds.minY + 120);
+    const scale = Math.max(0.25, Math.min(2, Math.min(availW / bw, availH / bh)));
+    setViewport({
+      scale,
+      x: (window.innerWidth - bw * scale) / 2 - (bounds.minX - 60) * scale,
+      y: (window.innerHeight - 40 - bh * scale) / 2 - (bounds.minY - 60) * scale,
+    });
+  }, [activeContent]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  // --- Global Keyboard & Tablet Express-Key Shortcuts + Clipboard Image Paste ---
+  useEffect(() => {
+    if (activeView !== 'editor') return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable;
+
+      const action = matchShortcut(e, prefs.shortcuts);
+      if (!action) return;
+
+      if (inInput && !['save', 'search', 'escape'].includes(action)) {
+        return;
+      }
+
+      e.preventDefault();
+      switch (action) {
+        case 'undo':
+          handleUndo();
+          break;
+        case 'redo':
+          handleRedo();
+          break;
+        case 'copy':
+          copySelection();
+          break;
+        case 'cut':
+          copySelection();
+          deleteSelection();
+          break;
+        case 'paste':
+          pasteObjects();
+          break;
+        case 'selectAll':
+          setSelectedRefs([
+            ...activeContent.strokes.map((s) => ({ kind: 'stroke' as const, id: s.id })),
+            ...activeContent.shapes.map((s) => ({ kind: 'shape' as const, id: s.id })),
+            ...activeContent.textBoxes.map((t) => ({ kind: 'text' as const, id: t.id })),
+            ...activeContent.images.filter((i) => !i.isPdfBackground).map((i) => ({ kind: 'image' as const, id: i.id })),
+          ]);
+          break;
+        case 'save':
+          persistPageContent(activeContent);
+          notify('Saved');
+          break;
+        case 'toolPen':
+          handleSelectTool('pen');
+          break;
+        case 'toolPencil':
+          handleSelectTool('pencil');
+          break;
+        case 'toolFountain':
+          handleSelectTool('fountain');
+          break;
+        case 'toolBrush':
+          handleSelectTool('brush');
+          break;
+        case 'toolHighlighter':
+          handleSelectTool('highlighter');
+          break;
+        case 'toolLaser':
+          handleSelectTool('laser');
+          break;
+        case 'toolEraser':
+          handleSelectTool(prefs.preferredEraserTool);
+          break;
+        case 'toolPartialEraser':
+          handleSelectTool('partial-eraser');
+          break;
+        case 'toolLasso':
+          handleSelectTool('lasso');
+          break;
+        case 'toolSelect':
+          handleSelectTool('select');
+          break;
+        case 'toolText':
+          handleSelectTool('text');
+          break;
+        case 'toolShape':
+          handleSelectTool('shape');
+          break;
+        case 'zoomIn':
+          zoomBy(1.18);
+          break;
+        case 'zoomOut':
+          zoomBy(0.85);
+          break;
+        case 'zoomReset':
+          setViewport((vp) => ({ ...vp, scale: 1 }));
+          break;
+        case 'deleteSelected':
+          deleteSelection();
+          break;
+        case 'escape':
+          setSelectedRefs([]);
+          setOpenModal(null);
+          setPagesDrawerOpen(false);
+          break;
+        case 'search':
+          setOpenModal('search');
+          break;
+      }
+    };
+
+    const onPaste = (e: ClipboardEvent) => {
+      const items = Array.from(e.clipboardData?.items || []);
+      const imgFiles = items
+        .filter((it) => it.type.startsWith('image/'))
+        .map((it) => it.getAsFile())
+        .filter((f): f is File => Boolean(f));
+      if (imgFiles.length > 0) {
+        e.preventDefault();
+        const wx = (-viewport.x + 200) / viewport.scale;
+        const wy = (-viewport.y + 140) / viewport.scale;
+        insertImagesAt(imgFiles, wx, wy);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [
+    activeView,
+    prefs.shortcuts,
+    prefs.preferredEraserTool,
+    handleUndo,
+    handleRedo,
+    copySelection,
+    deleteSelection,
+    pasteObjects,
+    activeContent,
+    persistPageContent,
+    notify,
+    handleSelectTool,
+    zoomBy,
+    viewport,
+    insertImagesAt,
+  ]);
+
+  // --- Hierarchy CRUD Handlers ---
+  const handleCreateWorkspace = (name: string) => {
+    const ws: Workspace = {
+      id: makeId('ws'),
+      name,
+      ownerId: LOCAL_OWNER_ID,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    setWorkspaces((prev) => [...prev, ws]);
+    setActiveWorkspaceId(ws.id);
+    setActiveNotebookId('');
+    setActiveSectionId('');
+    setActivePageId('');
+    notify(`Created workspace "${name}"`);
+  };
+
+  const handleRenameWorkspace = (id: string, name: string) => {
+    setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, name, updatedAt: Date.now() } : w)));
+  };
+
+  const handleCreateNotebook = (name: string, nbColor: string, icon: string) => {
+    const now = Date.now();
+    const nb: Notebook = {
+      id: makeId('nb'),
+      workspaceId: activeWorkspaceId,
+      ownerId: LOCAL_OWNER_ID,
+      name,
+      color: nbColor,
+      icon,
+      order: notebooks.filter((n) => n.workspaceId === activeWorkspaceId).length,
+      shareRole: 'none',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const sec: Section = {
+      id: makeId('sec'),
+      notebookId: nb.id,
+      ownerId: LOCAL_OWNER_ID,
+      name: 'Sketchpads',
+      color: nbColor,
+      icon: '📐',
+      order: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const pg: PageMeta = {
+      id: makeId('page'),
+      notebookId: nb.id,
+      sectionId: sec.id,
+      ownerId: LOCAL_OWNER_ID,
+      title: 'Drawing',
+      order: 0,
+      pageMode: 'infinite',
+      pageSize: 'A4',
+      orientation: 'portrait',
+      paperStyle: 'ruled',
+      backgroundColor: prefs.theme === 'dark' ? '#1C2126' : '#FFFFFF',
+      templateId: 'none',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const emptyContent: PageContentData = { pageId: pg.id, strokes: [], shapes: [], textBoxes: [], images: [] };
+
+    setNotebooks((prev) => [...prev, nb]);
+    setSections((prev) => [...prev, sec]);
+    setPages((prev) => [...prev, pg]);
+    setContentsCache((prev) => ({ ...prev, [pg.id]: emptyContent }));
+    setActiveNotebookId(nb.id);
+    setActiveSectionId(sec.id);
+    setActivePageId(pg.id);
+    persistPageContentLocal(emptyContent, true);
+    notify(`Created notebook "${name}"`);
+  };
+
+  // --- Home Screen Folder & Note Helpers ---
+  const handleCreateHomeFolder = (name: string): string | undefined => {
+    const now = Date.now();
+    const nb: Notebook = {
+      id: makeId('nb'),
+      workspaceId: activeWorkspaceId || workspaces[0]?.id || 'ws-studio-default',
+      ownerId: LOCAL_OWNER_ID,
+      name,
+      color: '#3B82F6',
+      icon: '📓',
+      order: notebooks.length,
+      shareRole: 'none',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const sec: Section = {
+      id: makeId('sec'),
+      notebookId: nb.id,
+      ownerId: LOCAL_OWNER_ID,
+      name: 'Notes',
+      color: '#3B82F6',
+      icon: '📐',
+      order: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setNotebooks((prev) => [...prev, nb]);
+    setSections((prev) => [...prev, sec]);
+    return nb.id;
+  };
+
+  const handleCreateHomeNote = (targetNotebookId?: string) => {
+    const now = Date.now();
+    let nbId: string | undefined = targetNotebookId || activeNotebookId || notebooks[0]?.id;
+    let secId = sections.find((s) => s.notebookId === nbId)?.id;
+
+    if (!nbId) {
+      nbId = handleCreateHomeFolder('My Notes');
+    }
+    if (!secId && nbId) {
+      const newSec: Section = {
+        id: makeId('sec'),
+        notebookId: nbId,
+        ownerId: LOCAL_OWNER_ID,
+        name: 'Notes',
+        color: '#3B82F6',
+        icon: '📐',
+        order: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      secId = newSec.id;
+      setSections((prev) => [...prev, newSec]);
+    }
+    if (!nbId || !secId) return;
+
+    const existingInNb = pages.filter((p) => p.notebookId === nbId && !p.deletedAt);
+    const pg: PageMeta = {
+      id: makeId('page'),
+      notebookId: nbId,
+      sectionId: secId,
+      ownerId: LOCAL_OWNER_ID,
+      title: `Note ${existingInNb.length + 1}`,
+      order: existingInNb.length,
+      pageMode: 'infinite',
+      pageSize: 'A4',
+      orientation: 'portrait',
+      paperStyle: 'ruled',
+      backgroundColor: prefs.theme === 'dark' ? '#1C2126' : '#FFFFFF',
+      templateId: 'none',
+      lastViewport: { x: 0, y: 0, scale: 1 },
+      lastOpenedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const emptyContent: PageContentData = {
+      pageId: pg.id,
+      strokes: [],
+      shapes: [],
+      textBoxes: [],
+      images: [],
+    };
+    setPages((prev) => [...prev, pg]);
+    setContentsCache((prev) => ({ ...prev, [pg.id]: emptyContent }));
+    persistPageContentLocal(emptyContent, true);
+    setActiveNotebookId(nbId);
+    setActiveSectionId(secId);
+    setActivePageId(pg.id);
+    setViewport({ x: 0, y: 0, scale: 1 });
+    setSelectedRefs([]);
+    setActiveView('editor');
+  };
+
+  const handleSoftDeletePage = (pageId: string) => {
+    const now = Date.now();
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, deletedAt: now } : p)));
+    if (activePageId === pageId) {
+      const fallback = pages.find((p) => p.id !== pageId && !p.deletedAt);
+      setActivePageId(fallback?.id || '');
+    }
+    notify('Moved note to Recently Deleted');
+  };
+
+  const handleRestorePage = (pageId: string) => {
+    setPages((prev) =>
+      prev.map((p) => (p.id === pageId ? { ...p, deletedAt: undefined, updatedAt: Date.now() } : p))
+    );
+    notify('Note restored');
+  };
+
+  const handlePermanentDeletePage = (pageId: string) => {
+    setPages((prev) => prev.filter((p) => p.id !== pageId));
+    deletePageContentLocal(pageId);
+    setContentsCache((prev) => {
+      const copy = { ...prev };
+      delete copy[pageId];
+      return copy;
+    });
+    notify('Note permanently deleted');
+  };
+
+  const handleEmptyTrash = () => {
+    const trash = pages.filter((p) => Boolean(p.deletedAt));
+    if (trash.length === 0) return;
+    setConfirmState({
+      title: 'Empty Recently Deleted',
+      message: `Permanently delete ${trash.length} note${trash.length === 1 ? '' : 's'}? This cannot be undone.`,
+      onConfirm: () => {
+        const trashIds = new Set(trash.map((p) => p.id));
+        setPages((prev) => prev.filter((p) => !trashIds.has(p.id)));
+        trash.forEach((p) => deletePageContentLocal(p.id));
+        setContentsCache((prev) => {
+          const copy = { ...prev };
+          trash.forEach((p) => delete copy[p.id]);
+          return copy;
+        });
+        setConfirmState(null);
+        notify('Trash emptied');
+      },
+    });
+  };
+
+  const handleDuplicateNotebook = async (id: string) => {
+    const orig = notebooks.find((n) => n.id === id);
+    if (!orig) return;
+    const now = Date.now();
+    const newNb: Notebook = {
+      ...orig,
+      id: makeId('nb'),
+      name: `${orig.name} (Copy)`,
+      order: notebooks.filter((n) => n.workspaceId === orig.workspaceId).length,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const origSecs = sections.filter((s) => s.notebookId === id);
+    const secIdMap = new Map<string, string>();
+    const newSecs: Section[] = origSecs.map((s) => {
+      const nid = makeId('sec');
+      secIdMap.set(s.id, nid);
+      return { ...s, id: nid, notebookId: newNb.id, createdAt: now, updatedAt: now };
+    });
+    const origPages = pages.filter((p) => p.notebookId === id);
+    const pageIdMap = new Map<string, string>();
+    origPages.forEach((p) => pageIdMap.set(p.id, makeId('page')));
+
+    const newPages: PageMeta[] = origPages.map((p) => ({
+      ...p,
+      id: pageIdMap.get(p.id)!,
+      notebookId: newNb.id,
+      sectionId: secIdMap.get(p.sectionId) || newSecs[0]?.id || '',
+      parentPageId: p.parentPageId ? pageIdMap.get(p.parentPageId) : undefined,
+      pageMode: 'infinite',
+      createdAt: now,
+      updatedAt: now,
+    }));
+
+    const newContents: Record<string, PageContentData> = {};
+    for (const p of origPages) {
+      const nid = pageIdMap.get(p.id)!;
+      const srcContent = contentsCache[p.id] || (await loadPageContentLocal(p.id));
+      const cloned: PageContentData = srcContent
+        ? { ...structuredClone(srcContent), pageId: nid }
+        : { pageId: nid, strokes: [], shapes: [], textBoxes: [], images: [] };
+      newContents[nid] = cloned;
+      persistPageContentLocal(cloned, true);
+    }
+
+    setNotebooks((prev) => [...prev, newNb]);
+    setSections((prev) => [...prev, ...newSecs]);
+    setPages((prev) => [...prev, ...newPages]);
+    setContentsCache((prev) => ({ ...prev, ...newContents }));
+    setActiveNotebookId(newNb.id);
+    if (newSecs[0]) setActiveSectionId(newSecs[0].id);
+    if (newPages[0]) setActivePageId(newPages[0].id);
+    notify(`Duplicated "${orig.name}"`);
+  };
+
+  const handleDeleteNotebook = (id: string) => {
+    const nb = notebooks.find((n) => n.id === id);
+    if (!nb) return;
+    setConfirmState({
+      title: 'Delete Notebook',
+      message: `Delete "${nb.name}" and all its sections and pages? This cannot be undone.`,
+      onConfirm: () => {
+        const nbPages = pages.filter((p) => p.notebookId === id);
+        setNotebooks((prev) => prev.filter((n) => n.id !== id));
+        setSections((prev) => prev.filter((s) => s.notebookId !== id));
+        setPages((prev) => prev.filter((p) => p.notebookId !== id));
+        for (const p of nbPages) deletePageContentLocal(p.id);
+        if (activeNotebookId === id) {
+          const remaining = notebooks.filter((n) => n.id !== id && n.workspaceId === activeWorkspaceId);
+          const nextNb = remaining[0];
+          setActiveNotebookId(nextNb?.id || '');
+          const nextSec = sections.find((s) => s.notebookId === nextNb?.id);
+          setActiveSectionId(nextSec?.id || '');
+          const nextPg = pages.find((p) => p.sectionId === nextSec?.id);
+          setActivePageId(nextPg?.id || '');
+        }
+        setConfirmState(null);
+        notify(`Deleted notebook "${nb.name}"`);
+      },
+    });
+  };
+
+  const handleCreateSection = (name: string, secColor: string, icon: string) => {
+    if (!activeNotebookId) return;
+    const now = Date.now();
+    const sec: Section = {
+      id: makeId('sec'),
+      notebookId: activeNotebookId,
+      ownerId: LOCAL_OWNER_ID,
+      name,
+      color: secColor,
+      icon,
+      order: sections.filter((s) => s.notebookId === activeNotebookId).length,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setSections((prev) => [...prev, sec]);
+    setActiveSectionId(sec.id);
+    setActivePageId('');
+    notify(`Created section "${name}"`);
+  };
+
+  const handleCreatePage = (parentPageId?: string) => {
+    if (!activeNotebookId || !activeSectionId) return;
+    const now = Date.now();
+    const secPages = pages.filter((p) => p.sectionId === activeSectionId);
+    const pg: PageMeta = {
+      id: makeId('page'),
+      notebookId: activeNotebookId,
+      sectionId: activeSectionId,
+      ownerId: LOCAL_OWNER_ID,
+      parentPageId,
+      title: parentPageId ? 'Subpage' : `Sketch ${secPages.length + 1}`,
+      order: secPages.length,
+      pageMode: 'infinite',
+      pageSize: 'A4',
+      orientation: 'portrait',
+      paperStyle: activePage?.paperStyle || 'ruled',
+      backgroundColor: activePage?.backgroundColor || (prefs.theme === 'dark' ? '#1C2126' : '#FFFFFF'),
+      templateId: 'none',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const empty: PageContentData = { pageId: pg.id, strokes: [], shapes: [], textBoxes: [], images: [] };
+    setPages((prev) => [...prev, pg]);
+    setContentsCache((prev) => ({ ...prev, [pg.id]: empty }));
+    setActivePageId(pg.id);
+    setSelectedRefs([]);
+    persistPageContentLocal(empty, true);
+  };
+
+  const handleDuplicatePage = async (id: string) => {
+    const orig = pages.find((p) => p.id === id);
+    if (!orig) return;
+    const now = Date.now();
+    const newId = makeId('page');
+    const dup: PageMeta = {
+      ...orig,
+      id: newId,
+      title: `${orig.title} (Copy)`,
+      order: pages.filter((p) => p.sectionId === orig.sectionId).length,
+      pageMode: 'infinite',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const origContent = contentsCache[id] || (await loadPageContentLocal(id));
+    const dupContent: PageContentData = origContent
+      ? { ...structuredClone(origContent), pageId: newId }
+      : { pageId: newId, strokes: [], shapes: [], textBoxes: [], images: [] };
+
+    setPages((prev) => [...prev, dup]);
+    setContentsCache((prev) => ({ ...prev, [newId]: dupContent }));
+    setActivePageId(newId);
+    persistPageContentLocal(dupContent, true);
+    notify(`Duplicated "${orig.title}"`);
+  };
+
+  const handleDeletePage = (id: string) => {
+    const pg = pages.find((p) => p.id === id);
+    if (!pg) return;
+    setConfirmState({
+      title: 'Delete Page',
+      message: `Delete "${pg.title}"? Any subpages under it will also be removed.`,
+      onConfirm: () => {
+        const toRemove = new Set(
+          pages.filter((p) => p.id === id || p.parentPageId === id).map((p) => p.id)
+        );
+        setPages((prev) => prev.filter((p) => !toRemove.has(p.id)));
+        toRemove.forEach((pid) => deletePageContentLocal(pid));
+        if (toRemove.has(activePageId)) {
+          const next = pages.find((p) => p.sectionId === pg.sectionId && !toRemove.has(p.id));
+          setActivePageId(next?.id || '');
+        }
+        setConfirmState(null);
+        notify(`Deleted "${pg.title}"`);
+      },
+    });
+  };
+
+  const handleUpdatePaper = (patch: Partial<Pick<PageMeta, 'paperStyle' | 'backgroundColor'>>) => {
+    if (!activePage) return;
+    historyRef.current.push(activePage.id, {
+      label: 'Paper Style Change',
+      content: activeContent,
+      paperMeta: {
+        backgroundColor: activePage.backgroundColor,
+        paperStyle: activePage.paperStyle,
+        pageMode: 'infinite',
+        pageSize: activePage.pageSize,
+        orientation: activePage.orientation,
+        templateId: 'none',
+      },
+    });
+    const updated: PageMeta = { ...activePage, ...patch, pageMode: 'infinite', updatedAt: Date.now() };
+    setPages((prev) => prev.map((p) => (p.id === activePage.id ? updated : p)));
+    setHistoryTick((t) => t + 1);
+  };
+
+  const handleToggleTheme = () => {
+    const nextTheme = prefs.theme === 'dark' ? 'light' : 'dark';
+    setPrefs((prev) => ({ ...prev, theme: nextTheme }));
+    // Smoothly adapt default ink & default paper contrast when flipping Light/Dark mode
+    if (nextTheme === 'light') {
+      if (color.toUpperCase() === '#F5F4EE' || color.toUpperCase() === '#F1F5F9') {
+        setColor('#0F172A');
+      }
+      if (activePage && ['#1C2126', '#13171D', '#0E1117'].includes(activePage.backgroundColor.toUpperCase())) {
+        handleUpdatePaper({ backgroundColor: '#FFFFFF' });
+      }
+    } else {
+      if (color.toUpperCase() === '#0F172A' || color.toUpperCase() === '#0F1115') {
+        setColor('#F5F4EE');
+      }
+      if (activePage && ['#FFFFFF', '#FAF8F5', '#F4F6F9'].includes(activePage.backgroundColor.toUpperCase())) {
+        handleUpdatePaper({ backgroundColor: '#1C2126' });
+      }
+    }
+  };
+
+  // --- Backup Restore & PDF Import ---
+  const handleRestoreBackup = async (file: File) => {
+    try {
+      const raw = await file.text();
+      const archive = JSON.parse(raw) as NotebookBackupArchive;
+      if (!archive?.notebook || !Array.isArray(archive.pages)) {
+        throw new Error('Invalid Skribble backup file.');
+      }
+      const now = Date.now();
+      const newNbId = makeId('nb');
+      const newNb: Notebook = {
+        ...archive.notebook,
+        id: newNbId,
+        workspaceId: activeWorkspaceId || workspaces[0]?.id || 'ws-default',
+        ownerId: LOCAL_OWNER_ID,
+        name: `${archive.notebook.name} (Restored)`,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const secMap = new Map<string, string>();
+      const newSecs: Section[] = (archive.sections || []).map((s) => {
+        const sid = makeId('sec');
+        secMap.set(s.id, sid);
+        return { ...s, id: sid, notebookId: newNbId, ownerId: LOCAL_OWNER_ID, createdAt: now, updatedAt: now };
+      });
+      const pageMap = new Map<string, string>();
+      archive.pages.forEach((p) => pageMap.set(p.id, makeId('page')));
+
+      const newPages: PageMeta[] = archive.pages.map((p) => ({
+        ...p,
+        id: pageMap.get(p.id)!,
+        notebookId: newNbId,
+        sectionId: secMap.get(p.sectionId) || newSecs[0]?.id || '',
+        ownerId: LOCAL_OWNER_ID,
+        parentPageId: p.parentPageId ? pageMap.get(p.parentPageId) : undefined,
+        pageMode: 'infinite',
+        templateId: 'none',
+        createdAt: now,
+        updatedAt: now,
+      }));
+
+      const newContents: Record<string, PageContentData> = {};
+      for (const p of archive.pages) {
+        const nid = pageMap.get(p.id)!;
+        const c = archive.contents?.[p.id];
+        const cloned: PageContentData = c
+          ? { ...c, pageId: nid }
+          : { pageId: nid, strokes: [], shapes: [], textBoxes: [], images: [] };
+        newContents[nid] = cloned;
+        persistPageContentLocal(cloned, true);
+      }
+
+      setNotebooks((prev) => [...prev, newNb]);
+      setSections((prev) => [...prev, ...newSecs]);
+      setPages((prev) => [...prev, ...newPages]);
+      setContentsCache((prev) => ({ ...prev, ...newContents }));
+      setActiveNotebookId(newNbId);
+      if (newSecs[0]) setActiveSectionId(newSecs[0].id);
+      if (newPages[0]) setActivePageId(newPages[0].id);
+      notify(`Restored notebook "${newNb.name}"`);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : 'Failed to restore notebook backup.');
+    }
+  };
+
+  const handleImportPdfBackground = async (file: File) => {
+    if (!activePage) return;
+    setBusyExport('pdf-import');
+    try {
+      const rendered = await importPdfPagesAsImages(file, 8);
+      if (rendered.length === 0) throw new Error('No pages found in PDF.');
+      let curY = 40;
+      const bgImages: ImageObject[] = rendered.map((r, idx) => {
+        const im: ImageObject = {
+          id: makeId('pdfbg'),
+          x: 60,
+          y: curY,
+          width: r.width,
+          height: r.height,
+          rotation: 0,
+          assetUrl: r.url,
+          naturalWidth: r.width,
+          naturalHeight: r.height,
+          crop: { x: 0, y: 0, w: 1, h: 1 },
+          opacity: 1,
+          isPdfBackground: true,
+          zIndex: idx,
+        };
+        curY += r.height + 32;
+        return im;
+      });
+      const next: PageContentData = {
+        ...activeContent,
+        images: [...bgImages, ...activeContent.images],
+      };
+      handleCommitContent(next, 'Import PDF Background');
+      setOpenModal(null);
+      notify(`Imported ${rendered.length} PDF page${rendered.length === 1 ? '' : 's'} onto canvas`);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : 'Could not import PDF.');
+    } finally {
+      setBusyExport(null);
+    }
+  };
+
+  const selectedImage = useMemo(() => {
+    if (selectedRefs.length !== 1 || selectedRefs[0].kind !== 'image') return null;
+    return activeContent.images.find((im) => im.id === selectedRefs[0].id) || null;
+  }, [selectedRefs, activeContent.images]);
+
+  const selectedConvertedShape = useMemo(() => {
+    if (selectedRefs.length !== 1 || selectedRefs[0].kind !== 'shape') return null;
+    const sh = activeContent.shapes.find((s) => s.id === selectedRefs[0].id);
+    return sh && sh.originalStroke ? sh : null;
+  }, [selectedRefs, activeContent.shapes]);
+
+  const selectedSmoothedStroke = useMemo(() => {
+    if (selectedRefs.length !== 1 || selectedRefs[0].kind !== 'stroke') return null;
+    const st = activeContent.strokes.find((s) => s.id === selectedRefs[0].id);
+    return st && st.rawPoints && st.rawPoints.length > 1 && (st.smoothness ?? 0) > 0 ? st : null;
+  }, [selectedRefs, activeContent.strokes]);
+
+  const handleRestoreRawInk = useCallback(
+    (strokeId: string) => {
+      const target = activeContent.strokes.find((s) => s.id === strokeId);
+      if (!target || !target.rawPoints || target.rawPoints.length === 0) return;
+      const restoredPoints = target.rawPoints.map((p) => ({ ...p }));
+      const next: PageContentData = {
+        ...activeContent,
+        strokes: activeContent.strokes.map((s) =>
+          s.id === strokeId
+            ? {
+                ...s,
+                points: restoredPoints,
+                smoothness: 0,
+                bounds: computeStrokeBounds(restoredPoints, s.size + 4),
+              }
+            : s
+        ),
+      };
+      handleCommitContent(next, 'Restore Raw Ink');
+      notify('Restored original 0% raw stylus ink');
+    },
+    [activeContent, handleCommitContent, notify]
+  );
+
+  const handleRestoreOriginalStroke = useCallback(
+    (shapeId: string) => {
+      const target = activeContent.shapes.find((s) => s.id === shapeId);
+      if (!target || !target.originalStroke) return;
+      const next: PageContentData = {
+        ...activeContent,
+        shapes: activeContent.shapes.filter((s) => s.id !== shapeId),
+        strokes: [...activeContent.strokes, target.originalStroke],
+      };
+      handleCommitContent(next, 'Restore Original Stroke');
+      setSelectedRefs([]);
+      setPendingShapeBanner(null);
+      if (shapeBannerTimerRef.current) clearTimeout(shapeBannerTimerRef.current);
+      notify('Restored original handwritten stroke');
+    },
+    [activeContent, handleCommitContent, notify]
+  );
+
+  const handleShapeConverted = useCallback(
+    (shape: PageContentData['shapes'][number], debug: ShapeClassificationDebug) => {
+      setLastShapeDebug(debug);
+      setPendingShapeBanner({
+        shapeId: shape.id,
+        shapeType: shape.shapeType,
+        confidence: debug.confidence,
+      });
+      if (shapeBannerTimerRef.current) clearTimeout(shapeBannerTimerRef.current);
+      shapeBannerTimerRef.current = window.setTimeout(() => {
+        setPendingShapeBanner(null);
+      }, 6500);
+    },
+    []
+  );
+
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null,
+    [workspaces, activeWorkspaceId]
+  );
+
+  const nonDeletedPages = useMemo(() => pages.filter((p) => !p.deletedAt), [pages]);
+
+  if (activeView === 'home') {
+    return (
+      <>
+        {isLoadingData ? (
+          <div className="h-screen w-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#18181A] text-xs text-slate-400">
+            Loading Skribble...
+          </div>
+        ) : (
+          <HomeScreen
+            workspace={activeWorkspace}
+            notebooks={notebooks}
+            pages={pages}
+            contentsCache={contentsCache}
+            onOpenPage={(pageId) => {
+              void openNoteInEditor(pageId);
+            }}
+            onCreateNote={handleCreateHomeNote}
+            onCreateFolder={handleCreateHomeFolder}
+            onRenameFolder={(id, name) => {
+              setNotebooks((prev) =>
+                prev.map((n) => (n.id === id ? { ...n, name, updatedAt: Date.now() } : n))
+              );
+            }}
+            onDeleteFolder={handleDeleteNotebook}
+            onUpdateWorkspaceDescription={(desc) => {
+              if (!activeWorkspace) return;
+              setWorkspaces((prev) =>
+                prev.map((w) =>
+                  w.id === activeWorkspace.id ? { ...w, description: desc, updatedAt: Date.now() } : w
+                )
+              );
+            }}
+            onUpdateFolderDescription={(nbId, desc) => {
+              setNotebooks((prev) =>
+                prev.map((n) => (n.id === nbId ? { ...n, description: desc, updatedAt: Date.now() } : n))
+              );
+            }}
+            onRenamePage={(id, title) => {
+              setPages((prev) =>
+                prev.map((p) => (p.id === id ? { ...p, title, updatedAt: Date.now() } : p))
+              );
+            }}
+            onSoftDeletePage={handleSoftDeletePage}
+            onRestorePage={handleRestorePage}
+            onPermanentDeletePage={handlePermanentDeletePage}
+            onEmptyTrash={handleEmptyTrash}
+          />
+        )}
+
+        {confirmState && (
+          <ConfirmModal
+            title={confirmState.title}
+            message={confirmState.message}
+            onConfirm={confirmState.onConfirm}
+            onCancel={() => setConfirmState(null)}
+          />
+        )}
+
+        {toast && (
+          <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-lg bg-slate-900/90 dark:bg-[#141820]/95 text-white text-xs font-medium border border-white/10 shadow-xl">
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-white dark:bg-[#1C2126] text-slate-900 dark:text-slate-100">
+      {/* Hidden Image File Picker */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files || []);
+          if (files.length > 0) {
+            const wx = (-viewport.x + 200) / viewport.scale;
+            const wy = (-viewport.y + 140) / viewport.scale;
+            insertImagesAt(files, wx, wy);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {/* SLIM CONCEPTS-INSPIRED TOP BAR */}
+      <MinimalTopBar
+        activePage={activePage}
+        zoom={viewport.scale}
+        theme={prefs.theme}
+        manualShapeType={manualShapeType}
+        isShapeToolActive={activeTool === 'shape'}
+        onGoHome={handleGoHome}
+        onTogglePagesDrawer={() => setPagesDrawerOpen((v) => !v)}
+        onRenamePageTitle={(title) => {
+          if (!activePage) return;
+          setPages((prev) =>
+            prev.map((p) => (p.id === activePage.id ? { ...p, title, updatedAt: Date.now() } : p))
+          );
+        }}
+        onUpdatePaper={handleUpdatePaper}
+        onSelectManualShape={(shape) => {
+          setManualShapeType(shape);
+          setActiveTool('shape');
+        }}
+        onTriggerImageUpload={() => fileInputRef.current?.click()}
+        onZoomReset={() => setViewport((vp) => ({ ...vp, scale: 1 }))}
+        onFitToContent={fitToContent}
+        onOpenSearch={() => setOpenModal('search')}
+        onOpenExport={() => setOpenModal('export')}
+        onOpenDrawingSettings={() => setOpenModal('drawing')}
+        onOpenShortcuts={() => setOpenModal('shortcuts')}
+        onToggleTheme={handleToggleTheme}
+        onToggleFullscreen={handleToggleFullscreen}
+        shapeDebugMode={shapeDebugMode}
+        onToggleShapeDebugMode={() => {
+          setShapeDebugMode((prev) => {
+            const next = !prev;
+            notify(next ? 'Shape Recognition Debug Mode enabled' : 'Shape Recognition Debug Mode off');
+            return next;
+          });
+        }}
+      />
+
+      {/* FULL-BLEED INFINITE SKETCHPAD CANVAS + FLOATING TOP-RIGHT RADIAL TOOL & COLOR WHEEL */}
+      <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden">
+        {isLoadingData ? (
+          <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+            Loading Skribble...
+          </div>
+        ) : !activePage ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              No page open
+            </h2>
+            <button
+              type="button"
+              onClick={() => (activeSectionId ? handleCreatePage() : setPagesDrawerOpen(true))}
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors"
+            >
+              {activeSectionId ? 'Create New Page' : 'Open Pages Menu'}
+            </button>
+          </div>
+        ) : (
+          <>
+            <CanvasWorkspace
+              page={activePage}
+              content={activeContent}
+              viewport={viewport}
+              onViewportChange={setViewport}
+              activeTool={activeTool}
+              color={color}
+              size={size}
+              opacity={opacity}
+              smoothness={prefs.drawing.smoothness}
+              pressureSensitivityEnabled={prefs.drawing.pressureSensitivityEnabled}
+              pressureCurve={prefs.drawing.pressureCurve}
+              renderingMode={prefs.drawing.renderingMode}
+              pencilTextured={pencilTextured}
+              eraserSize={eraserSize}
+              preferredEraserTool={prefs.preferredEraserTool}
+              laserDurationMs={prefs.laserDurationMs}
+              manualShapeType={manualShapeType}
+              shapeFillColor="transparent"
+              theme={prefs.theme}
+              selectedRefs={selectedRefs}
+              onSelectionChange={setSelectedRefs}
+              onCommitContent={handleCommitContent}
+              onPreviewContent={handlePreviewContent}
+              onDropImageFiles={insertImagesAt}
+              onNotify={notify}
+              shapeConfig={shapeConfig}
+              shapeDebugMode={shapeDebugMode}
+              debugOverlayData={lastShapeDebug}
+              onShapeAnalysis={setLastShapeDebug}
+              onShapeConverted={handleShapeConverted}
+            />
+
+            {/* Contextual Selection Bar (only visible while objects are selected) */}
+            <SelectionBar
+              selectedRefs={selectedRefs}
+              selectedImage={selectedImage}
+              selectedConvertedShape={selectedConvertedShape}
+              onRestoreOriginalStroke={handleRestoreOriginalStroke}
+              selectedSmoothedStroke={selectedSmoothedStroke}
+              onRestoreRawInk={handleRestoreRawInk}
+              onRecolor={(hex) => {
+                const idSet = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+                const next: PageContentData = {
+                  ...activeContent,
+                  strokes: activeContent.strokes.map((s) => (idSet.has(`stroke:${s.id}`) ? { ...s, color: hex } : s)),
+                  shapes: activeContent.shapes.map((s) =>
+                    idSet.has(`shape:${s.id}`) ? { ...s, strokeColor: hex } : s
+                  ),
+                  textBoxes: activeContent.textBoxes.map((t) =>
+                    idSet.has(`text:${t.id}`) ? { ...t, color: hex } : t
+                  ),
+                };
+                handleCommitContent(next, 'Recolor Selection');
+              }}
+              onResizeStroke={(newSize) => {
+                const idSet = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+                const next: PageContentData = {
+                  ...activeContent,
+                  strokes: activeContent.strokes.map((s) => (idSet.has(`stroke:${s.id}`) ? { ...s, size: newSize } : s)),
+                  shapes: activeContent.shapes.map((s) =>
+                    idSet.has(`shape:${s.id}`) ? { ...s, strokeWidth: newSize } : s
+                  ),
+                };
+                handleCommitContent(next, 'Resize Stroke');
+              }}
+              onFillShape={(fill) => {
+                const idSet = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+                const next: PageContentData = {
+                  ...activeContent,
+                  shapes: activeContent.shapes.map((s) =>
+                    idSet.has(`shape:${s.id}`) ? { ...s, fillColor: fill } : s
+                  ),
+                };
+                handleCommitContent(next, 'Fill Shape');
+              }}
+              onDuplicate={duplicateSelection}
+              onRotate={(deg) => {
+                const b = getSelectionBounds(activeContent, selectedRefs);
+                if (!b) return;
+                const next = rotateSelectedObjects(
+                  activeContent,
+                  selectedRefs,
+                  (b.minX + b.maxX) / 2,
+                  (b.minY + b.maxY) / 2,
+                  (deg * Math.PI) / 180
+                );
+                handleCommitContent(next, 'Rotate Selection');
+              }}
+              onGroup={groupSelection}
+              onUngroup={ungroupSelection}
+              onLayer={layerSelection}
+              onUpdateImageCrop={(imageId, crop) => {
+                const next: PageContentData = {
+                  ...activeContent,
+                  images: activeContent.images.map((im) => (im.id === imageId ? { ...im, crop } : im)),
+                };
+                handleCommitContent(next, 'Crop Image');
+              }}
+              onDelete={deleteSelection}
+            />
+
+            {/* TOP-RIGHT CONCEPTS-STYLE COMBINED PEN & RADIAL COLOR WHEEL */}
+            <RadialToolWheel
+              activeTool={activeTool}
+              activePresetId={activePresetId}
+              penPresets={prefs.penPresets}
+              color={color}
+              size={size}
+              opacity={opacity}
+              smoothness={prefs.drawing.smoothness}
+              pencilTextured={pencilTextured}
+              eraserSize={eraserSize}
+              preferredEraserTool={prefs.preferredEraserTool}
+              canUndo={activePageId ? historyRef.current.canUndo(activePageId) : false}
+              canRedo={activePageId ? historyRef.current.canRedo(activePageId) : false}
+              recentColors={prefs.recentColors}
+              favoriteColors={prefs.favoriteColors}
+              customColors={prefs.customColors}
+              onSelectTool={handleSelectTool}
+              onSelectPreset={handleSelectPreset}
+              onChangeColor={handleChangeColor}
+              onChangeSize={(v) => {
+                setSize(v);
+                setActivePresetId(null);
+              }}
+              onChangeOpacity={(v) => {
+                setOpacity(v);
+                setActivePresetId(null);
+              }}
+              onChangeSmoothness={(v) => {
+                setPrefs((prev) => ({
+                  ...prev,
+                  drawing: { ...prev.drawing, smoothness: Math.max(0, Math.min(100, Math.round(v))) },
+                }));
+              }}
+              onOpenDrawingSettings={() => setOpenModal('drawing')}
+              onChangePencilTextured={setPencilTextured}
+              onChangeEraserSize={setEraserSize}
+              onToggleFavoriteColor={(hex) =>
+                setPrefs((prev) => {
+                  const exists = prev.favoriteColors.some((c) => c.toUpperCase() === hex.toUpperCase());
+                  return {
+                    ...prev,
+                    favoriteColors: exists
+                      ? prev.favoriteColors.filter((c) => c.toUpperCase() !== hex.toUpperCase())
+                      : [hex, ...prev.favoriteColors].slice(0, 16),
+                  };
+                })
+              }
+              onAddCustomColor={(hex) =>
+                setPrefs((prev) => ({
+                  ...prev,
+                  customColors: [
+                    hex,
+                    ...prev.customColors.filter((c) => c.toUpperCase() !== hex.toUpperCase()),
+                  ].slice(0, 16),
+                }))
+              }
+              onSavePreset={(name) => {
+                const tool = (['pen', 'pencil', 'fountain', 'brush', 'highlighter', 'laser'] as string[]).includes(
+                  activeTool
+                )
+                  ? (activeTool as PenPreset['tool'])
+                  : 'pen';
+                const newPreset: PenPreset = {
+                  id: makeId('preset'),
+                  name,
+                  tool,
+                  color,
+                  size,
+                  opacity,
+                  pressureSensitivity: prefs.drawing.pressureSensitivityEnabled ? 1 : 0,
+                  textured: tool === 'pencil' ? pencilTextured : undefined,
+                  pinned: true,
+                };
+                setPrefs((prev) => ({ ...prev, penPresets: [newPreset, ...prev.penPresets] }));
+                setActivePresetId(newPreset.id);
+                notify(`Saved preset "${name}"`);
+              }}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+            />
+            {/* Non-blocking Accept / Keep Original conversion prompt */}
+            {pendingShapeBanner && (
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-[#141820]/95 backdrop-blur-md text-slate-800 dark:text-slate-100 text-xs border border-slate-200 dark:border-[#2C3545] shadow-2xl select-none">
+                <span className="font-medium capitalize">
+                  Converted to {pendingShapeBanner.shapeType}
+                </span>
+                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                  {Math.round(pendingShapeBanner.confidence * 100)}%
+                </span>
+                <span className="w-px h-3.5 bg-slate-200 dark:bg-[#2C3545]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingShapeBanner(null);
+                    if (shapeBannerTimerRef.current) clearTimeout(shapeBannerTimerRef.current);
+                  }}
+                  className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium transition-colors"
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRestoreOriginalStroke(pendingShapeBanner.shapeId)}
+                  className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#232B3A] hover:bg-amber-500/20 text-slate-700 dark:text-amber-200 text-[11px] font-medium transition-colors"
+                >
+                  Keep Original
+                </button>
+              </div>
+            )}
+
+            {/* Optional Developer Shape Recognition Debug Panel */}
+            {shapeDebugMode && (
+              <ShapeDebugPanel
+                debug={lastShapeDebug}
+                config={shapeConfig}
+                onChangeConfig={setShapeConfig}
+                onClearDebug={() => setLastShapeDebug(null)}
+                onClose={() => setShapeDebugMode(false)}
+              />
+            )}
+          </>
+        )}
+
+        {/* Quiet transient feedback toast (hidden while conversion banner is shown to avoid overlap) */}
+        {toast && !pendingShapeBanner && (
+          <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-lg bg-slate-900/90 dark:bg-[#141820]/95 text-white text-xs font-medium border border-white/10 shadow-xl">
+            {toast}
+          </div>
+        )}
+      </main>
+
+      {/* HAMBURGER SLIDE-OVER DRAWER FOR NOTEBOOKS, SECTIONS & PAGES */}
+      <Sidebar
+        open={pagesDrawerOpen}
+        onClose={() => setPagesDrawerOpen(false)}
+        workspaces={workspaces}
+        activeWorkspaceId={activeWorkspaceId}
+        notebooks={notebooks}
+        activeNotebookId={activeNotebookId}
+        sections={sections}
+        activeSectionId={activeSectionId}
+        pages={nonDeletedPages}
+        activePageId={activePageId}
+        onSelectWorkspace={(wsId) => {
+          setActiveWorkspaceId(wsId);
+          const nb = notebooks.find((n) => n.workspaceId === wsId);
+          setActiveNotebookId(nb?.id || '');
+          const sec = sections.find((s) => s.notebookId === nb?.id);
+          setActiveSectionId(sec?.id || '');
+          const pg = nonDeletedPages.find((p) => p.sectionId === sec?.id);
+          if (pg) void openNoteInEditor(pg.id);
+          else setActivePageId('');
+        }}
+        onCreateWorkspace={handleCreateWorkspace}
+        onRenameWorkspace={handleRenameWorkspace}
+        onSelectNotebook={(nbId) => {
+          setActiveNotebookId(nbId);
+          const sec = sections.find((s) => s.notebookId === nbId);
+          setActiveSectionId(sec?.id || '');
+          const pg = nonDeletedPages.find((p) => p.sectionId === sec?.id);
+          if (pg) void openNoteInEditor(pg.id);
+          else setActivePageId('');
+          setSelectedRefs([]);
+        }}
+        onCreateNotebook={handleCreateNotebook}
+        onUpdateNotebook={(id, patch) => {
+          setNotebooks((prev) =>
+            prev.map((n) => (n.id === id ? { ...n, ...patch, updatedAt: Date.now() } : n))
+          );
+        }}
+        onDuplicateNotebook={handleDuplicateNotebook}
+        onDeleteNotebook={handleDeleteNotebook}
+        onSelectSection={(secId) => {
+          setActiveSectionId(secId);
+          const pg = nonDeletedPages.find((p) => p.sectionId === secId);
+          if (pg) void openNoteInEditor(pg.id);
+          else setActivePageId('');
+          setSelectedRefs([]);
+        }}
+        onCreateSection={handleCreateSection}
+        onUpdateSection={(id, patch) => {
+          setSections((prev) =>
+            prev.map((s) => (s.id === id ? { ...s, ...patch, updatedAt: Date.now() } : s))
+          );
+        }}
+        onReorderSection={(id, dir) => {
+          const list = sections
+            .filter((s) => s.notebookId === activeNotebookId)
+            .sort((a, b) => a.order - b.order);
+          const idx = list.findIndex((s) => s.id === id);
+          const target = idx + dir;
+          if (idx < 0 || target < 0 || target >= list.length) return;
+          const a = { ...list[idx], order: list[target].order, updatedAt: Date.now() };
+          const b = { ...list[target], order: list[idx].order, updatedAt: Date.now() };
+          setSections((prev) => prev.map((s) => (s.id === a.id ? a : s.id === b.id ? b : s)));
+        }}
+        onDeleteSection={(id) => {
+          const sec = sections.find((s) => s.id === id);
+          if (!sec) return;
+          setConfirmState({
+            title: 'Delete Section',
+            message: `Delete section "${sec.name}" and all pages inside it?`,
+            onConfirm: () => {
+              const secPages = pages.filter((p) => p.sectionId === id);
+              setSections((prev) => prev.filter((s) => s.id !== id));
+              setPages((prev) => prev.filter((p) => p.sectionId !== id));
+              secPages.forEach((p) => deletePageContentLocal(p.id));
+              if (activeSectionId === id) {
+                const nextSec = sections.find((s) => s.notebookId === sec.notebookId && s.id !== id);
+                setActiveSectionId(nextSec?.id || '');
+                const nextPg = pages.find((p) => p.sectionId === nextSec?.id);
+                setActivePageId(nextPg?.id || '');
+              }
+              setConfirmState(null);
+            },
+          });
+        }}
+        onSelectPage={(id) => {
+          void openNoteInEditor(id);
+        }}
+        onCreatePage={handleCreatePage}
+        onRenamePage={(id, title) => {
+          setPages((prev) => prev.map((p) => (p.id === id ? { ...p, title, updatedAt: Date.now() } : p)));
+        }}
+        onDuplicatePage={handleDuplicatePage}
+        onReorderPage={(id, dir) => {
+          const targetPg = pages.find((p) => p.id === id);
+          if (!targetPg) return;
+          const siblings = pages
+            .filter(
+              (p) =>
+                !p.deletedAt &&
+                p.sectionId === targetPg.sectionId &&
+                (p.parentPageId || '') === (targetPg.parentPageId || '')
+            )
+            .sort((a, b) => a.order - b.order);
+          const idx = siblings.findIndex((p) => p.id === id);
+          const swapIdx = idx + dir;
+          if (idx < 0 || swapIdx < 0 || swapIdx >= siblings.length) return;
+          const a = { ...siblings[idx], order: siblings[swapIdx].order, updatedAt: Date.now() };
+          const b = { ...siblings[swapIdx], order: siblings[idx].order, updatedAt: Date.now() };
+          setPages((prev) => prev.map((p) => (p.id === a.id ? a : p.id === b.id ? b : p)));
+        }}
+        onDeletePage={handleDeletePage}
+      />
+
+      {/* MODALS */}
+      {openModal === 'search' && (
+        <GlobalSearchModal
+          notebooks={notebooks}
+          sections={sections}
+          pages={nonDeletedPages}
+          contentsCache={contentsCache}
+          onJumpToPage={(nbId, secId, pgId) => {
+            const nb = notebooks.find((n) => n.id === nbId);
+            if (nb) setActiveWorkspaceId(nb.workspaceId);
+            setActiveNotebookId(nbId);
+            setActiveSectionId(secId);
+            void openNoteInEditor(pgId);
+          }}
+          onClose={() => setOpenModal(null)}
+        />
+      )}
+
+      {openModal === 'export' && (
+        <ExportImportModal
+          busyAction={busyExport}
+          onExportPagePNG={async () => {
+            if (!activePage) return;
+            setBusyExport('png');
+            try {
+              await exportPageAsPNG(activePage, activeContent, prefs.theme);
+              notify('Exported PNG');
+            } finally {
+              setBusyExport(null);
+            }
+          }}
+          onExportPagePDF={async () => {
+            if (!activePage) return;
+            setBusyExport('pdf-page');
+            try {
+              await exportPageAsPDF(activePage, activeContent, prefs.theme);
+              notify('Exported PDF');
+            } finally {
+              setBusyExport(null);
+            }
+          }}
+          onExportNotebookPDF={async () => {
+            if (!activeNotebook) return;
+            setBusyExport('pdf-nb');
+            try {
+              const nbPages = pages.filter((p) => p.notebookId === activeNotebook.id);
+              await exportNotebookAsPDF(
+                activeNotebook,
+                nbPages,
+                async (pid) =>
+                  contentsCache[pid] ||
+                  (await loadPageContentLocal(pid)) || {
+                    pageId: pid,
+                    strokes: [],
+                    shapes: [],
+                    textBoxes: [],
+                    images: [],
+                  },
+                prefs.theme
+              );
+              notify(`Exported "${activeNotebook.name}" PDF`);
+            } finally {
+              setBusyExport(null);
+            }
+          }}
+          onExportBackup={async () => {
+            if (!activeNotebook) return;
+            const nbSecs = sections.filter((s) => s.notebookId === activeNotebook.id);
+            const nbPages = pages.filter((p) => p.notebookId === activeNotebook.id);
+            const allContents: Record<string, PageContentData> = {};
+            for (const p of nbPages) {
+              allContents[p.id] =
+                contentsCache[p.id] ||
+                (await loadPageContentLocal(p.id)) || {
+                  pageId: p.id,
+                  strokes: [],
+                  shapes: [],
+                  textBoxes: [],
+                  images: [],
+                };
+            }
+            exportNotebookBackup(activeNotebook, nbSecs, nbPages, allContents);
+            notify('Downloaded backup');
+          }}
+          onImportBackup={handleRestoreBackup}
+          onImportPdfBackground={handleImportPdfBackground}
+          onImportImage={(file) => {
+            const wx = (-viewport.x + 200) / viewport.scale;
+            const wy = (-viewport.y + 140) / viewport.scale;
+            insertImagesAt([file], wx, wy);
+          }}
+          onClose={() => setOpenModal(null)}
+        />
+      )}
+
+      {openModal === 'drawing' && (
+        <DrawingSettingsModal
+          settings={prefs.drawing}
+          onChange={handleUpdateDrawingSettings}
+          onRestoreDefaults={() => {
+            setColor(DEFAULT_DRAWING_SETTINGS.defaultPenColor);
+            setSize(DEFAULT_DRAWING_SETTINGS.defaultPenSize);
+            setOpacity(DEFAULT_DRAWING_SETTINGS.defaultPenOpacity);
+            notify('Restored default drawing settings');
+          }}
+          onSaveLocalBackup={async () => {
+            const snap = await createLocalBackupOnDisk();
+            if (snap) {
+              notify(`Saved local snapshot (${snap.filename})`);
+            } else {
+              notify('Saved locally in browser storage');
+            }
+          }}
+          onClose={() => setOpenModal(null)}
+        />
+      )}
+
+      {openModal === 'shortcuts' && (
+        <ShortcutsModal
+          shortcuts={prefs.shortcuts}
+          onChangeShortcuts={(shortcuts) => setPrefs((prev) => ({ ...prev, shortcuts }))}
+          onClose={() => setOpenModal(null)}
+        />
+      )}
+
+      {confirmState && (
+        <ConfirmModal
+          title={confirmState.title}
+          message={confirmState.message}
+          onConfirm={confirmState.onConfirm}
+          onCancel={() => setConfirmState(null)}
+        />
+      )}
+    </div>
+  );
+}
