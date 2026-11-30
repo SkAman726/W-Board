@@ -140,11 +140,49 @@ async function fetchJsonWithTimeout(url, timeoutMs = 10000) {
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`Update server responded with HTTP ${res.status}`);
+      const err = new Error(`Update server responded with HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
     }
     return await res.json();
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function fetchManifestWithGithubFallback(manifestUrl) {
+  try {
+    return await fetchJsonWithTimeout(manifestUrl, 10000);
+  } catch (err) {
+    if (err?.status !== 404) throw err;
+
+    // If /releases/latest/download/update-manifest.json returned 404 (e.g. latest release only has .exe
+    // or no OTA release has been published yet), check recent GitHub releases for the manifest asset.
+    const ghMatch = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/latest\/download\/([^/?#]+)$/i.exec(
+      manifestUrl
+    );
+    if (!ghMatch) return null;
+
+    const [, owner, repo, assetName] = ghMatch;
+    const apiUrl = `https://api.github.com/repos/${owner}/${repo}/releases?per_page=10`;
+    try {
+      const releases = await fetchJsonWithTimeout(apiUrl, 10000);
+      if (!Array.isArray(releases)) return null;
+      for (const rel of releases) {
+        if (rel?.draft || rel?.prerelease || !Array.isArray(rel?.assets)) continue;
+        const asset = rel.assets.find(
+          (a) => typeof a?.name === 'string' && a.name.toLowerCase() === assetName.toLowerCase()
+        );
+        if (asset?.browser_download_url) {
+          return await fetchJsonWithTimeout(asset.browser_download_url, 10000);
+        }
+      }
+      // Repo exists & is reachable, just no OTA manifest asset published yet
+      return null;
+    } catch (apiErr) {
+      if (apiErr?.status === 404) return null;
+      throw apiErr;
+    }
   }
 }
 
@@ -171,7 +209,16 @@ async function checkForUpdates(app, appRoot, manifestUrlOverride) {
       };
     }
 
-    const raw = await fetchJsonWithTimeout(manifestUrl, 10000);
+    const raw = await fetchManifestWithGithubFallback(manifestUrl);
+    if (raw === null) {
+      // No OTA update manifest has been published yet -> treat cleanly as up to date
+      return {
+        status: 'up-to-date',
+        currentVersion: info.currentVersion,
+        checkedAt: Date.now(),
+      };
+    }
+
     if (!raw || typeof raw.version !== 'string' || typeof raw.bundleUrl !== 'string') {
       return {
         status: 'error',

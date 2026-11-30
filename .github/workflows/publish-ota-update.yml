@@ -31,19 +31,21 @@ jobs:
       - name: Install dependencies
         run: npm ci || npm install
 
-      - name: Build lightweight OTA bundle & manifest
-        run: npm run build:ota
-
       - name: Resolve release metadata
         id: meta
         run: |
-          VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('release-ota/update-manifest.json','utf8')).version)")
+          VERSION=$(node -e "const fs=require('fs'); const c=fs.existsSync('changelog.json')?JSON.parse(fs.readFileSync('changelog.json','utf8')):{}; const p=JSON.parse(fs.readFileSync('package.json','utf8')); console.log(String(c.version||p.version||'1.0.0').trim().replace(/^v/i,''));")
           TAG="${{ github.event.inputs.release_tag }}"
           if [ -z "$TAG" ]; then
             TAG="ota-v${VERSION}"
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build lightweight OTA bundle & manifest
+        env:
+          WBOARD_BUNDLE_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/wboard-update-${{ steps.meta.outputs.version }}.zip
+        run: npm run build:ota
 
       - name: Publish GitHub Release with OTA assets
         env:

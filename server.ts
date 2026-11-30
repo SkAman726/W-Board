@@ -93,19 +93,71 @@ async function startServer() {
         return;
       }
 
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
-      let raw: Record<string, unknown>;
+      const fetchJson = async (url: string) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const resp = await fetch(url, {
+            cache: 'no-store',
+            headers: { Accept: 'application/json', 'User-Agent': 'W-Board-Updater' },
+            signal: controller.signal,
+          });
+          if (!resp.ok) {
+            const err = new Error(`Update server responded with HTTP ${resp.status}`) as Error & { status?: number };
+            err.status = resp.status;
+            throw err;
+          }
+          return (await resp.json()) as unknown;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      let raw: Record<string, unknown> | null = null;
       try {
-        const resp = await fetch(meta.updateManifestUrl, {
-          cache: 'no-store',
-          headers: { Accept: 'application/json', 'User-Agent': 'W-Board-Updater' },
-          signal: controller.signal,
+        raw = (await fetchJson(meta.updateManifestUrl)) as Record<string, unknown>;
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
+        if (status !== 404) throw err;
+
+        const ghMatch = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/latest\/download\/([^/?#]+)$/i.exec(
+          meta.updateManifestUrl
+        );
+        if (ghMatch) {
+          const [, owner, repo, assetName] = ghMatch;
+          try {
+            const releases = await fetchJson(
+              `https://api.github.com/repos/${owner}/${repo}/releases?per_page=10`
+            );
+            if (Array.isArray(releases)) {
+              for (const rel of releases as Array<{
+                draft?: boolean;
+                prerelease?: boolean;
+                assets?: Array<{ name?: string; browser_download_url?: string }>;
+              }>) {
+                if (rel?.draft || rel?.prerelease || !Array.isArray(rel?.assets)) continue;
+                const asset = rel.assets.find(
+                  (a) => typeof a?.name === 'string' && a.name.toLowerCase() === assetName.toLowerCase()
+                );
+                if (asset?.browser_download_url) {
+                  raw = (await fetchJson(asset.browser_download_url)) as Record<string, unknown>;
+                  break;
+                }
+              }
+            }
+          } catch (apiErr) {
+            if ((apiErr as { status?: number })?.status !== 404) throw apiErr;
+          }
+        }
+      }
+
+      if (raw === null) {
+        res.json({
+          status: 'up-to-date',
+          currentVersion: meta.version,
+          checkedAt: Date.now(),
         });
-        if (!resp.ok) throw new Error(`Update server responded with HTTP ${resp.status}`);
-        raw = (await resp.json()) as Record<string, unknown>;
-      } finally {
-        clearTimeout(timer);
+        return;
       }
 
       if (!raw || typeof raw.version !== 'string' || typeof raw.bundleUrl !== 'string') {

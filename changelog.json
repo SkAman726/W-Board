@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "title": "W Board 1.0.0",
+  "version": "1.0.2",
+  "title": "W Board 1.0.2",
   "summary": "Initial desktop and web release of W Board.",
   "features": [
     "Infinite sketchpad canvas with pressure-sensitive ink engine",
