@@ -22,6 +22,7 @@ import {
   drawPaperBackground,
   drawShape,
   drawStroke,
+  getPaperGridStep,
   isLightColor,
   renderCommittedPage,
 } from '../engine/inkRenderer';
@@ -69,6 +70,7 @@ interface CanvasWorkspaceProps {
   manualShapeType: ShapeType;
   polygonConfig: PolygonConfig;
   shapeFillColor: string;
+  snapToGrid: boolean;
   theme: ThemeMode;
   selectedRefs: SelectedObjectRef[];
   onSelectionChange: (refs: SelectedObjectRef[]) => void;
@@ -97,6 +99,64 @@ interface NavigatorInkLike {
   requestPresenter?: (param?: { presentationArea?: Element | null }) => Promise<DelegatedInkTrailPresenterLike>;
 }
 
+function snapCoord(value: number, step: number): number {
+  return step > 0 ? Math.round(value / step) * step : value;
+}
+
+function snapShapeToGrid(shape: ShapeObject, paperStyle: PageMeta['paperStyle']): ShapeObject {
+  const grid = getPaperGridStep(paperStyle);
+  if (!grid) return shape;
+
+  if ((shape.shapeType === 'line' || shape.shapeType === 'arrow') && shape.points && shape.points.length >= 2) {
+    const snappedPts = shape.points.map((p) => ({
+      x: snapCoord(p.x, grid.stepX),
+      y: snapCoord(p.y, grid.stepY),
+    }));
+    const minX = Math.min(...snappedPts.map((p) => p.x));
+    const maxX = Math.max(...snappedPts.map((p) => p.x));
+    const minY = Math.min(...snappedPts.map((p) => p.y));
+    const maxY = Math.max(...snappedPts.map((p) => p.y));
+    return {
+      ...shape,
+      points: snappedPts,
+      x: minX,
+      y: minY,
+      width: Math.max(2, maxX - minX),
+      height: Math.max(2, maxY - minY),
+    };
+  }
+
+  const nx = snapCoord(shape.x, grid.stepX);
+  const ny = snapCoord(shape.y, grid.stepY);
+  const nw =
+    grid.stepX > 0
+      ? Math.max(grid.stepX, Math.round(shape.width / grid.stepX) * grid.stepX)
+      : shape.width;
+  const nh =
+    grid.stepY > 0
+      ? Math.max(grid.stepY, Math.round(shape.height / grid.stepY) * grid.stepY)
+      : shape.height;
+
+  let nextPoints = shape.points;
+  if (shape.points && shape.points.length > 0) {
+    const sx = shape.width > 0 ? nw / shape.width : 1;
+    const sy = shape.height > 0 ? nh / shape.height : 1;
+    nextPoints = shape.points.map((p) => ({
+      x: nx + (p.x - shape.x) * sx,
+      y: ny + (p.y - shape.y) * sy,
+    }));
+  }
+
+  return {
+    ...shape,
+    x: nx,
+    y: ny,
+    width: nw,
+    height: nh,
+    points: nextPoints,
+  };
+}
+
 export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   page,
   content,
@@ -118,6 +178,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   manualShapeType,
   polygonConfig,
   shapeFillColor,
+  snapToGrid,
   theme,
   selectedRefs,
   onSelectionChange,
@@ -149,22 +210,36 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   const [hoveredHandle, setHoveredHandle] = useState<HandleType | null>(null);
   const hoveredHandleRef = useRef<HandleType | null>(null);
 
-  const stopEditingTextBox = useCallback(() => {
-    const prevId = editingTextIdRef.current;
-    editingTextIdRef.current = null;
-    setEditingTextId(null);
-    if (!prevId) return;
-    const box = contentRef.current.textBoxes.find((tb) => tb.id === prevId);
-    if (box && !box.plainText.trim()) {
-      const cleaned: PageContentData = {
-        ...contentRef.current,
-        textBoxes: contentRef.current.textBoxes.filter((tb) => tb.id !== prevId),
-      };
-      contentRef.current = cleaned;
-      onCommitContent(cleaned, 'Remove Empty Text Box');
-      onSelectionChange([]);
-    }
-  }, [onCommitContent, onSelectionChange]);
+  const lastTextDismissEventRef = useRef<PointerEvent | null>(null);
+  const lastTextDismissTimeRef = useRef<number>(0);
+
+  const stopEditingTextBox = useCallback(
+    (dismissEvent?: PointerEvent) => {
+      if (dismissEvent) {
+        lastTextDismissEventRef.current = dismissEvent;
+      }
+      lastTextDismissTimeRef.current = performance.now();
+
+      const prevId = editingTextIdRef.current;
+      editingTextIdRef.current = null;
+      setEditingTextId(null);
+      if (!prevId) return;
+      const box = contentRef.current.textBoxes.find((tb) => tb.id === prevId);
+      if (box && !box.plainText.trim()) {
+        const cleaned: PageContentData = {
+          ...contentRef.current,
+          textBoxes: contentRef.current.textBoxes.filter((tb) => tb.id !== prevId),
+        };
+        contentRef.current = cleaned;
+        onCommitContent(cleaned, 'Remove Empty Text Box');
+        onSelectionChange([]);
+      }
+    },
+    [onCommitContent, onSelectionChange]
+  );
+
+  const snapToGridRef = useRef(snapToGrid);
+  snapToGridRef.current = snapToGrid;
 
   // Refs for zero-React-re-render active drawing & 60–120fps smooth viewport scrolling
   const spatialIndexRef = useRef(new SpatialGridIndex());
@@ -530,8 +605,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     }
 
     // 6. Selection Bounding Box & Interactive Resize / Rotate Handles
+    // (Skip for text-only selections since TextBoxOverlay renders clean cursor / move-resize UI directly)
     const sel = selectedRefsRef.current;
-    if (sel.length > 0) {
+    if (sel.length > 0 && !sel.every((r) => r.kind === 'text')) {
       const bounds = getSelectionBounds(contentRef.current, sel);
       if (bounds) {
         const pad = 6 / vp.scale;
@@ -923,6 +999,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   // Detect selection handle hit
   const hitTestSelectionHandle = (worldX: number, worldY: number): HandleType | null => {
     if (selectedRefsRef.current.length === 0) return null;
+    if (selectedRefsRef.current.every((r) => r.kind === 'text')) return null;
     const bounds = getSelectionBounds(contentRef.current, selectedRefsRef.current);
     if (!bounds) return null;
 
@@ -1086,10 +1163,33 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       ? preferredEraserTool
       : activeTool;
 
-    if (editingTextId) {
-      stopEditingTextBox();
-      // If user was actively editing a text box with the Text tool and clicked empty canvas,
-      // finish editing cleanly rather than spawning an accidental extra box on exit.
+    // If this exact click just dismissed an actively-edited text box via TextBoxOverlay's capture listener,
+    // consume the click on the Text tool so clicking outside never spawns a new text box immediately.
+    const dismissedTextOnThisClick =
+      lastTextDismissEventRef.current === e.nativeEvent ||
+      (lastTextDismissTimeRef.current > 0 && now - lastTextDismissTimeRef.current < 40);
+    if (dismissedTextOnThisClick) {
+      lastTextDismissEventRef.current = null;
+      lastTextDismissTimeRef.current = 0;
+      if (effectiveTool === 'text') {
+        return;
+      }
+    }
+
+    if (editingTextIdRef.current) {
+      stopEditingTextBox(e.nativeEvent);
+      if (effectiveTool === 'text') {
+        return;
+      }
+    }
+
+    // If text box(es) are currently in move/resize selection mode, clicking outside dismisses them cleanly
+    // without spawning a new text box on that dismissal click.
+    const isOnlyTextSelected =
+      selectedRefsRef.current.length > 0 &&
+      selectedRefsRef.current.every((r) => r.kind === 'text');
+    if (isOnlyTextSelected && effectiveTool !== 'select' && effectiveTool !== 'lasso') {
+      onSelectionChange([]);
       if (effectiveTool === 'text') {
         return;
       }
@@ -1155,6 +1255,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       contentRef.current = next;
       onCommitContent(next, 'Add Text Box');
       onSelectionChange([{ kind: 'text', id: newBox.id }]);
+      editingTextIdRef.current = newBox.id;
       setEditingTextId(newBox.id);
       return;
     }
@@ -1222,11 +1323,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
 
     // Manual Shape Drawing
     if (effectiveTool === 'shape') {
+      const grid = snapToGridRef.current ? getPaperGridStep(pageRef.current.paperStyle) : null;
+      const sx = grid ? snapCoord(world.x, grid.stepX) : world.x;
+      const sy = grid ? snapCoord(world.y, grid.stepY) : world.y;
       const newShape: ShapeObject = {
         id: `shape-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         shapeType: manualShapeType,
-        x: world.x,
-        y: world.y,
+        x: sx,
+        y: sy,
         width: 2,
         height: 2,
         rotation: manualShapeType === 'polygon' ? (polygonConfig.angleDeg * Math.PI) / 180 : 0,
@@ -1234,8 +1338,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         points:
           manualShapeType === 'line' || manualShapeType === 'arrow'
             ? [
-                { x: world.x, y: world.y },
-                { x: world.x, y: world.y },
+                { x: sx, y: sy },
+                { x: sx, y: sy },
               ]
             : undefined,
         strokeColor: color,
@@ -1244,7 +1348,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         opacity,
         zIndex: getMaxZIndex(contentRef.current) + 1,
       };
-      manualShapeRef.current = { startX: world.x, startY: world.y, shape: newShape };
+      manualShapeRef.current = { startX: sx, startY: sy, shape: newShape };
       scheduleActiveRender();
       return;
     }
@@ -1386,8 +1490,36 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       let next: PageContentData = sess.initialContent;
 
       if (sess.handle === 'move') {
-        const dx = world.x - sess.startWorldX;
-        const dy = world.y - sess.startWorldY;
+        let dx = world.x - sess.startWorldX;
+        let dy = world.y - sess.startWorldY;
+        const hasShapesInSelection = sel.some((r) => r.kind === 'shape');
+        if (snapToGridRef.current && hasShapesInSelection) {
+          const grid = getPaperGridStep(pageRef.current.paperStyle);
+          if (grid) {
+            let anchorX = sess.initialBounds.minX;
+            let anchorY = sess.initialBounds.minY;
+            if (sel.length === 1 && sel[0].kind === 'shape') {
+              const sh = sess.initialContent.shapes.find((s) => s.id === sel[0].id);
+              if (sh) {
+                if (
+                  (sh.shapeType === 'line' || sh.shapeType === 'arrow') &&
+                  sh.points &&
+                  sh.points.length > 0
+                ) {
+                  anchorX = sh.points[0].x;
+                  anchorY = sh.points[0].y;
+                } else {
+                  anchorX = sh.x;
+                  anchorY = sh.y;
+                }
+              }
+            }
+            const snappedX = snapCoord(anchorX + dx, grid.stepX);
+            const snappedY = snapCoord(anchorY + dy, grid.stepY);
+            dx = snappedX - anchorX;
+            dy = snappedY - anchorY;
+          }
+        }
         next = translateSelectedObjects(sess.initialContent, sel, dx, dy);
       } else if (sess.handle === 'rotate') {
         const cx = (sess.initialBounds.minX + sess.initialBounds.maxX) / 2;
@@ -1406,46 +1538,56 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         const isCorner =
           sess.handle === 'nw' || sess.handle === 'ne' || sess.handle === 'sw' || sess.handle === 'se';
 
+        let targetX = world.x;
+        let targetY = world.y;
+        if (snapToGridRef.current && sel.every((r) => r.kind === 'shape')) {
+          const grid = getPaperGridStep(pageRef.current.paperStyle);
+          if (grid) {
+            targetX = snapCoord(targetX, grid.stepX);
+            targetY = snapCoord(targetY, grid.stepY);
+          }
+        }
+
         if (sess.handle === 'se') {
           originX = b.minX;
           originY = b.minY;
-          sx = (world.x - originX) / bw;
-          sy = (world.y - originY) / bh;
+          sx = (targetX - originX) / bw;
+          sy = (targetY - originY) / bh;
         } else if (sess.handle === 'nw') {
           originX = b.maxX;
           originY = b.maxY;
-          sx = (originX - world.x) / bw;
-          sy = (originY - world.y) / bh;
+          sx = (originX - targetX) / bw;
+          sy = (originY - targetY) / bh;
         } else if (sess.handle === 'ne') {
           originX = b.minX;
           originY = b.maxY;
-          sx = (world.x - originX) / bw;
-          sy = (originY - world.y) / bh;
+          sx = (targetX - originX) / bw;
+          sy = (originY - targetY) / bh;
         } else if (sess.handle === 'sw') {
           originX = b.maxX;
           originY = b.minY;
-          sx = (originX - world.x) / bw;
-          sy = (world.y - originY) / bh;
+          sx = (originX - targetX) / bw;
+          sy = (targetY - originY) / bh;
         } else if (sess.handle === 'e') {
           originX = b.minX;
           originY = (b.minY + b.maxY) / 2;
-          sx = (world.x - originX) / bw;
+          sx = (targetX - originX) / bw;
           sy = 1;
         } else if (sess.handle === 'w') {
           originX = b.maxX;
           originY = (b.minY + b.maxY) / 2;
-          sx = (originX - world.x) / bw;
+          sx = (originX - targetX) / bw;
           sy = 1;
         } else if (sess.handle === 's') {
           originX = (b.minX + b.maxX) / 2;
           originY = b.minY;
           sx = 1;
-          sy = (world.y - originY) / bh;
+          sy = (targetY - originY) / bh;
         } else if (sess.handle === 'n') {
           originX = (b.minX + b.maxX) / 2;
           originY = b.maxY;
           sx = 1;
-          sy = (originY - world.y) / bh;
+          sy = (originY - targetY) / bh;
         }
 
         // Preserve aspect ratio by default on corner drags for images (Shift toggles free-stretch)
@@ -1482,8 +1624,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     // 5. Manual Shape Drag
     if (manualShapeRef.current) {
       const ms = manualShapeRef.current;
-      let dx = world.x - ms.startX;
-      let dy = world.y - ms.startY;
+      const grid = snapToGridRef.current ? getPaperGridStep(pageRef.current.paperStyle) : null;
+      const endX = grid ? snapCoord(world.x, grid.stepX) : world.x;
+      const endY = grid ? snapCoord(world.y, grid.stepY) : world.y;
+      let dx = endX - ms.startX;
+      let dy = endY - ms.startY;
       if (
         e.shiftKey ||
         ms.shape.shapeType === 'square' ||
@@ -1618,7 +1763,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
               snappedDebugRef.current = res.debug;
               onShapeAnalysisRef.current?.(res.debug);
               if (res.shape) {
-                snappedShapePreviewRef.current = res.shape;
+                snappedShapePreviewRef.current = snapToGridRef.current
+                  ? snapShapeToGrid(res.shape, pageRef.current.paperStyle)
+                  : res.shape;
                 scheduleActiveRender();
               }
             }, 340);
@@ -1912,6 +2059,28 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
           if (commit) onCommitContent(next, 'Edit Text');
           else onPreviewContent(next);
         }}
+        onDuplicateTextBox={(id) => {
+          const orig = contentRef.current.textBoxes.find((tb) => tb.id === id);
+          if (!orig) return;
+          const copy: TextBoxObject = {
+            ...orig,
+            id: `text-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            x: orig.x + 28,
+            y: orig.y + 28,
+            zIndex: getMaxZIndex(contentRef.current) + 1,
+            groupId: undefined,
+          };
+          const next: PageContentData = {
+            ...contentRef.current,
+            textBoxes: [...contentRef.current.textBoxes, copy],
+          };
+          contentRef.current = next;
+          editingTextIdRef.current = null;
+          setEditingTextId(null);
+          onCommitContent(next, 'Copy Text Box');
+          onSelectionChange([{ kind: 'text', id: copy.id }]);
+          onNotify('Copied text box');
+        }}
         onDeleteTextBox={(id) => {
           const next: PageContentData = {
             ...contentRef.current,
@@ -1919,7 +2088,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
           };
           contentRef.current = next;
           onCommitContent(next, 'Delete Text Box');
+          editingTextIdRef.current = null;
           setEditingTextId(null);
+          onSelectionChange([]);
         }}
       />
     </div>

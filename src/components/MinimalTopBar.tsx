@@ -10,6 +10,7 @@ import {
   Keyboard,
   LayoutGrid,
   Lock,
+  Magnet,
   Maximize2,
   Menu,
   Moon,
@@ -178,6 +179,8 @@ interface MinimalTopBarProps {
   onTogglePagesDrawer: () => void;
   onRenamePageTitle: (title: string) => void;
   onUpdatePaper: (patch: Partial<Pick<PageMeta, 'paperStyle' | 'backgroundColor'>>) => void;
+  snapToGrid: boolean;
+  onToggleSnapToGrid: () => void;
   onSelectManualShape: (shape: ShapeType) => void;
   onUpdatePolygonConfig: (next: PolygonConfig) => void;
   onTriggerImageUpload: () => void;
@@ -212,6 +215,8 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
   onTogglePagesDrawer,
   onRenamePageTitle,
   onUpdatePaper,
+  snapToGrid,
+  onToggleSnapToGrid,
   onSelectManualShape,
   onUpdatePolygonConfig,
   onTriggerImageUpload,
@@ -347,20 +352,29 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
               setShapeMenuOpen(false);
               setSettingsMenuOpen(false);
             }}
-            title="Paper pattern & background"
-            className={`p-1.5 rounded-md transition-colors ${
+            title={
+              snapToGrid && activePage && activePage.paperStyle !== 'blank'
+                ? 'Paper pattern & background (Snap to Grid ON)'
+                : 'Paper pattern & background'
+            }
+            className={`relative p-1.5 rounded-md transition-colors ${
               paperMenuOpen
                 ? 'bg-slate-200 dark:bg-[#2A3241] text-slate-900 dark:text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#232934]'
+                : snapToGrid && activePage && activePage.paperStyle !== 'blank'
+                  ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#232934]'
             }`}
           >
             <Grid3X3 className="w-3.5 h-3.5" />
+            {snapToGrid && activePage && activePage.paperStyle !== 'blank' && (
+              <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-blue-500" />
+            )}
           </button>
 
           {paperMenuOpen && activePage && (
             <>
               <div className="fixed inset-0 z-30" onMouseDown={() => setPaperMenuOpen(false)} />
-              <div className="absolute left-0 top-9 z-40 w-56 p-3 rounded-xl bg-white dark:bg-[#1A202A] border border-slate-200 dark:border-[#2C3545] shadow-2xl space-y-3 text-xs">
+              <div className="absolute left-0 top-9 z-40 w-60 p-3 rounded-xl bg-white dark:bg-[#1A202A] border border-slate-200 dark:border-[#2C3545] shadow-2xl space-y-3 text-xs">
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Infinite Paper</div>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -382,6 +396,37 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                     ))}
                   </div>
                 </div>
+
+                {/* Snap to Grid toggle (available on Ruled, Dot Grid, and Square Grid pages) */}
+                {activePage.paperStyle !== 'blank' && (
+                  <button
+                    type="button"
+                    onClick={onToggleSnapToGrid}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border transition-colors ${
+                      snapToGrid
+                        ? 'bg-blue-600/12 border-blue-500/40 text-blue-600 dark:text-blue-400'
+                        : 'bg-slate-50 dark:bg-[#232A36] border-slate-200 dark:border-[#313B4D] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#2C3444]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Magnet className="w-3.5 h-3.5 shrink-0" />
+                      <span className="text-left">
+                        <span className="block text-[11px] font-semibold leading-tight">Snap to Grid</span>
+                        <span className="block text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                          Align shapes when moving
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      className={`w-8 h-4.5 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                        snapToGrid ? 'bg-blue-600 justify-end' : 'bg-slate-300 dark:bg-slate-600 justify-start'
+                      }`}
+                    >
+                      <span className="w-3.5 h-3.5 rounded-full bg-white shadow-sm" />
+                    </span>
+                  </button>
+                )}
+
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Canvas Color</div>
                   <div className="flex items-center justify-between gap-2">

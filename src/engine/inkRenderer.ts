@@ -791,6 +791,21 @@ export function drawLaserTrail(ctx: CanvasRenderingContext2D, trail: LaserTrail,
   ctx.restore();
 }
 
+export const PAPER_GRID_SPACING = 28;
+export const PAPER_RULED_SPACING = 38;
+
+export function getPaperGridStep(
+  paperStyle: PageMeta['paperStyle']
+): { stepX: number; stepY: number } | null {
+  if (paperStyle === 'grid' || paperStyle === 'dot') {
+    return { stepX: PAPER_GRID_SPACING, stepY: PAPER_GRID_SPACING };
+  }
+  if (paperStyle === 'ruled') {
+    return { stepX: 0, stepY: PAPER_RULED_SPACING };
+  }
+  return null;
+}
+
 export function drawPaperBackground(
   ctx: CanvasRenderingContext2D,
   page: PageMeta,
@@ -817,7 +832,7 @@ export function drawPaperBackground(
   const maxX = (canvasWidth - viewport.x) / viewport.scale;
   const maxY = (canvasHeight - viewport.y) / viewport.scale;
 
-  const spacing = 28;
+  const spacing = PAPER_GRID_SPACING;
   const startX = Math.floor(minX / spacing) * spacing;
   const startY = Math.floor(minY / spacing) * spacing;
 
@@ -856,7 +871,7 @@ export function drawPaperBackground(
     }
     ctx.stroke();
   } else if (page.paperStyle === 'ruled' && viewport.scale >= 0.2) {
-    const lineSpacing = 38;
+    const lineSpacing = PAPER_RULED_SPACING;
     const sy = Math.floor(minY / lineSpacing) * lineSpacing;
     ctx.strokeStyle = patternColor;
     ctx.lineWidth = 0.9 / viewport.scale;

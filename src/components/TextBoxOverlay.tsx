@@ -5,9 +5,11 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  Copy,
   Italic,
   List,
   ListOrdered,
+  Pencil,
   Trash2,
   Underline,
 } from 'lucide-react';
@@ -23,8 +25,9 @@ interface TextBoxOverlayProps {
   readOnly: boolean;
   onSelectText: (id: string) => void;
   onStartEdit: (id: string) => void;
-  onStopEdit: () => void;
+  onStopEdit: (dismissEvent?: PointerEvent) => void;
   onChangeTextBox: (id: string, patch: Partial<TextBoxObject>, commitHistory?: boolean) => void;
+  onDuplicateTextBox: (id: string) => void;
   onDeleteTextBox: (id: string) => void;
 }
 
@@ -52,27 +55,29 @@ const EditableTextBox: React.FC<{
   tb: TextBoxObject;
   isEditing: boolean;
   isSelected: boolean;
-  isTextTool: boolean;
-  interactive: boolean;
+  canReEdit: boolean;
+  allowSelectOnClick: boolean;
   readOnly: boolean;
   scale: number;
   onSelect: () => void;
   onStartEdit: () => void;
-  onStopEdit: () => void;
+  onStopEdit: (dismissEvent?: PointerEvent) => void;
   onChange: (patch: Partial<TextBoxObject>, commitHistory?: boolean) => void;
+  onDuplicate: () => void;
   onDelete: () => void;
 }> = ({
   tb,
   isEditing,
   isSelected,
-  isTextTool,
-  interactive,
+  canReEdit,
+  allowSelectOnClick,
   readOnly,
   scale,
   onSelect,
   onStartEdit,
   onStopEdit,
   onChange,
+  onDuplicate,
   onDelete,
 }) => {
   const boxContainerRef = useRef<HTMLDivElement | null>(null);
@@ -85,6 +90,7 @@ const EditableTextBox: React.FC<{
     origY: number;
     origW: number;
     origH: number;
+    moved: boolean;
   } | null>(null);
 
   // Keep innerHTML synced when not actively typing inside this box
@@ -99,7 +105,7 @@ const EditableTextBox: React.FC<{
     }
   }, [tb.htmlContent, isEditing]);
 
-  // Immediately focus and place caret when entering edit mode (no double-click required!)
+  // Immediately focus and place caret when entering edit mode
   useEffect(() => {
     if (!isEditing) return;
     const focusNow = () => {
@@ -127,9 +133,9 @@ const EditableTextBox: React.FC<{
         const clean = sanitizeHtml(editorRef.current.innerHTML);
         onChange({ htmlContent: clean, plainText: editorRef.current.innerText }, true);
       }
-      onStopEdit();
+      onStopEdit(e);
     };
-    // Use capture phase so clicking buttons/canvas outside always commits cleanly
+    // Capture phase commits cleanly and tags the event so CanvasWorkspace won't spawn a new box on dismissal
     document.addEventListener('pointerdown', handleOutsidePointerDown, true);
     return () => {
       document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
@@ -161,6 +167,7 @@ const EditableTextBox: React.FC<{
       origY: tb.y,
       origW: tb.width,
       origH: tb.height,
+      moved: false,
     };
   };
 
@@ -170,19 +177,29 @@ const EditableTextBox: React.FC<{
     e.stopPropagation();
     const dx = (e.clientX - d.startX) / scale;
     const dy = (e.clientY - d.startY) / scale;
+    if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) {
+      d.moved = true;
+    }
     if (d.mode === 'move') {
       onChange({ x: d.origX + dx, y: d.origY + dy }, false);
     } else {
-      onChange({ width: Math.max(110, d.origW + dx), height: Math.max(40, d.origH + dy) }, false);
+      onChange({ width: Math.max(80, d.origW + dx), height: Math.max(32, d.origH + dy) }, false);
     }
   };
 
   const handleDragEnd = (e: React.PointerEvent) => {
-    if (!dragRef.current) return;
+    const d = dragRef.current;
+    if (!d) return;
     e.stopPropagation();
     dragRef.current = null;
-    onChange({}, true);
+    if (d.moved) {
+      onChange({}, true);
+    }
   };
+
+  const showMoveResize = !isEditing && isSelected && !readOnly;
+  const isPointerInteractive = isEditing || isSelected || allowSelectOnClick;
+  const invScale = 1 / Math.max(0.45, scale);
 
   return (
     <div
@@ -195,39 +212,45 @@ const EditableTextBox: React.FC<{
         minHeight: tb.height,
         transform: tb.rotation ? `rotate(${tb.rotation}rad)` : undefined,
         transformOrigin: 'center center',
-        pointerEvents: interactive || isEditing ? 'auto' : 'none',
-        zIndex: isEditing ? 100 : tb.zIndex,
+        pointerEvents: isPointerInteractive ? 'auto' : 'none',
+        zIndex: isEditing ? 100 : isSelected ? 60 : tb.zIndex,
       }}
       onPointerDown={(e) => {
-        if (!interactive && !isEditing) return;
+        if (!isPointerInteractive) return;
         e.stopPropagation();
-        onSelect();
-        // Single-click directly enters edit mode when using the Text tool
-        if (isTextTool && !readOnly && !isEditing) {
-          onStartEdit();
+        if (isEditing) return;
+        if (!isSelected && allowSelectOnClick) {
+          onSelect();
+        }
+        // In selected (move & resize) state, dragging directly on the text box moves it cleanly
+        if (!readOnly && (isSelected || allowSelectOnClick)) {
+          handleDragStart('move', e);
         }
       }}
+      onPointerMove={showMoveResize ? handleDragMove : undefined}
+      onPointerUp={showMoveResize ? handleDragEnd : undefined}
+      onPointerCancel={showMoveResize ? handleDragEnd : undefined}
       onDoubleClick={(e) => {
-        if (readOnly) return;
+        if (readOnly || !canReEdit) return;
         e.stopPropagation();
         onStartEdit();
       }}
-      className={`rounded-md transition-shadow ${
+      className={`rounded-md ${
         isEditing
-          ? 'ring-2 ring-blue-500 shadow-lg'
-          : isSelected
-            ? 'ring-1 ring-blue-500/80'
-            : interactive
-              ? 'hover:ring-1 hover:ring-slate-400/50'
+          ? ''
+          : showMoveResize
+            ? 'border border-dashed border-blue-500/85 cursor-move select-none'
+            : allowSelectOnClick
+              ? 'hover:border hover:border-dashed hover:border-slate-400/50'
               : ''
       }`}
     >
-      {/* Floating Rich Text Formatting Toolbar when editing */}
+      {/* Floating Rich Text Formatting Toolbar while typing / editing */}
       {isEditing && !readOnly && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
-          style={{ transform: `scale(${1 / Math.max(0.45, scale)})`, transformOrigin: 'bottom left' }}
+          style={{ transform: `scale(${invScale})`, transformOrigin: 'bottom left' }}
           className="absolute -top-11 left-0 flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] shadow-xl text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap z-50"
         >
           <select
@@ -236,7 +259,6 @@ const EditableTextBox: React.FC<{
             onChange={(e) => {
               const nextFont = e.target.value;
               onChange({ fontFamily: nextFont }, true);
-              // Keep typing flow smooth after picking a font
               requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }));
             }}
             className="bg-slate-100 dark:bg-[#12151E] text-slate-800 dark:text-slate-100 rounded px-1.5 py-0.5 text-[11px] outline-none max-w-[125px] cursor-pointer"
@@ -354,6 +376,20 @@ const EditableTextBox: React.FC<{
             <AlignRight className="w-3.5 h-3.5" />
           </button>
 
+          {/* Copy / Duplicate text box right beside alignment */}
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              syncEditorContent(false);
+              onDuplicate();
+            }}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            title="Copy / Duplicate text"
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+
           <span className="w-px h-4 bg-slate-200 dark:bg-[#2D3548] mx-0.5" />
 
           <label title="Text color" className="flex items-center cursor-pointer">
@@ -402,25 +438,33 @@ const EditableTextBox: React.FC<{
         </div>
       )}
 
-      {/* Drag handle bar when selected or editing */}
-      {(isEditing || isSelected) && !readOnly && (
+      {/* Compact Edit button shown ONLY when re-selected via Lasso / Select tool */}
+      {showMoveResize && canReEdit && (
         <div
-          onPointerDown={(e) => handleDragStart('move', e)}
-          onPointerMove={handleDragMove}
-          onPointerUp={handleDragEnd}
-          title="Drag to move text box"
-          className="h-3.5 w-full cursor-move flex items-center justify-center bg-blue-600/15 rounded-t-md"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{ transform: `scale(${invScale})`, transformOrigin: 'bottom right' }}
+          className="absolute -top-8 right-0 flex items-center gap-1 z-50"
         >
-          <span className="w-8 h-1 rounded-full bg-blue-500/60" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onStartEdit();
+            }}
+            title="Edit text"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-medium shadow-md transition-colors"
+          >
+            <Pencil className="w-3 h-3" />
+            <span>Edit</span>
+          </button>
         </div>
       )}
 
-      {/* Editable Content Area */}
+      {/* Editable Content Area — clean cursor only while typing, no outer box */}
       <div
         ref={editorRef}
         contentEditable={isEditing && !readOnly}
         suppressContentEditableWarning
-        data-placeholder="Type here..."
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
@@ -434,8 +478,6 @@ const EditableTextBox: React.FC<{
           onChange({ htmlContent: clean, plainText: el.innerText }, false);
         }}
         onBlur={() => {
-          // Only save text content on blur — do NOT close edit mode here,
-          // so interacting with Font, Size, Color, or Fill controls in the toolbar works seamlessly!
           if (isEditing && editorRef.current) {
             syncEditorContent(true);
           }
@@ -449,21 +491,20 @@ const EditableTextBox: React.FC<{
           lineHeight: 1.48,
           minHeight: tb.height,
         }}
-        className={`w-full px-2.5 py-1.5 rounded-md outline-none break-words cursor-text [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ${
-          isEditing
-            ? "empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400/70 empty:before:pointer-events-none"
-            : ''
+        className={`w-full px-1.5 py-1 rounded-md outline-none break-words [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ${
+          isEditing ? 'cursor-text' : showMoveResize ? 'cursor-move pointer-events-none' : ''
         }`}
       />
 
-      {/* Bottom-right resize handle */}
-      {(isEditing || isSelected) && !readOnly && (
+      {/* Bottom-right resize handle — shown ONLY after typing finishes (move & resize mode) */}
+      {showMoveResize && (
         <div
           onPointerDown={(e) => handleDragStart('resize', e)}
           onPointerMove={handleDragMove}
           onPointerUp={handleDragEnd}
+          onPointerCancel={handleDragEnd}
           title="Drag to resize text box"
-          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-blue-600 border-2 border-white cursor-nwse-resize shadow"
+          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-white border-2 border-blue-600 cursor-nwse-resize shadow"
         />
       )}
     </div>
@@ -481,10 +522,11 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
   onStartEdit,
   onStopEdit,
   onChangeTextBox,
+  onDuplicateTextBox,
   onDeleteTextBox,
 }) => {
-  const interactive = activeTool === 'text' || activeTool === 'select';
-  const isTextTool = activeTool === 'text';
+  const canReEdit = activeTool === 'lasso' || activeTool === 'select';
+  const allowSelectOnClick = activeTool === 'select';
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-10">
@@ -503,14 +545,15 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
             tb={tb}
             isEditing={editingTextId === tb.id}
             isSelected={selectedTextIds.has(tb.id)}
-            isTextTool={isTextTool}
-            interactive={interactive}
+            canReEdit={canReEdit}
+            allowSelectOnClick={allowSelectOnClick}
             readOnly={readOnly}
             scale={viewport.scale}
             onSelect={() => onSelectText(tb.id)}
             onStartEdit={() => onStartEdit(tb.id)}
             onStopEdit={onStopEdit}
             onChange={(patch, commit) => onChangeTextBox(tb.id, patch, commit)}
+            onDuplicate={() => onDuplicateTextBox(tb.id)}
             onDelete={() => onDeleteTextBox(tb.id)}
           />
         ))}

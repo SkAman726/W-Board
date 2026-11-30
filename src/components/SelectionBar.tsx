@@ -90,6 +90,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
   }, [selKey]);
 
   if (selectedRefs.length === 0) return null;
+  if (selectedRefs.every((r) => r.kind === 'text')) return null;
 
   const hasShape = selectedRefs.some((r) => r.kind === 'shape');
   const hasStrokeOrShape = selectedRefs.some((r) => r.kind === 'stroke' || r.kind === 'shape');

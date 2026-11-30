@@ -132,6 +132,13 @@ export default function App() {
   const [contentsCache, setContentsCache] = useState<Record<string, PageContentData>>({});
   const [viewport, setViewport] = useState<ViewportTransform>({ x: 0, y: 0, scale: 1 });
   const [zoomLocked, setZoomLocked] = useState(false);
+  const [snapToGrid, setSnapToGrid] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wboard_snap_to_grid') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   // Active Tool State (initialized from persistent default pen settings; each tool keeps its own width per workspace)
   const buildDefaultToolWidths = useCallback(
@@ -1920,6 +1927,19 @@ export default function App() {
           );
         }}
         onUpdatePaper={handleUpdatePaper}
+        snapToGrid={snapToGrid}
+        onToggleSnapToGrid={() => {
+          setSnapToGrid((prev) => {
+            const next = !prev;
+            try {
+              localStorage.setItem('wboard_snap_to_grid', String(next));
+            } catch {
+              // ignore storage errors
+            }
+            notify(next ? 'Snap to Grid enabled' : 'Snap to Grid off');
+            return next;
+          });
+        }}
         onSelectManualShape={(shape) => {
           setManualShapeType(shape);
           handleSelectTool('shape');
@@ -2006,6 +2026,7 @@ export default function App() {
               manualShapeType={manualShapeType}
               polygonConfig={polygonConfig}
               shapeFillColor="transparent"
+              snapToGrid={snapToGrid}
               theme={prefs.theme}
               selectedRefs={selectedRefs}
               onSelectionChange={setSelectedRefs}
