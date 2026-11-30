@@ -34,10 +34,25 @@ const sanitizeHtml = (raw: string) =>
     ALLOWED_ATTR: ['style'],
   });
 
+function placeCaretAtEnd(el: HTMLElement) {
+  try {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch {
+    // ignore selection errors
+  }
+}
+
 const EditableTextBox: React.FC<{
   tb: TextBoxObject;
   isEditing: boolean;
   isSelected: boolean;
+  isTextTool: boolean;
   interactive: boolean;
   readOnly: boolean;
   scale: number;
@@ -50,6 +65,7 @@ const EditableTextBox: React.FC<{
   tb,
   isEditing,
   isSelected,
+  isTextTool,
   interactive,
   readOnly,
   scale,
@@ -59,8 +75,17 @@ const EditableTextBox: React.FC<{
   onChange,
   onDelete,
 }) => {
+  const boxContainerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<{ mode: 'move' | 'resize'; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number } | null>(null);
+  const dragRef = useRef<{
+    mode: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+  } | null>(null);
 
   // Keep innerHTML synced when not actively typing inside this box
   useEffect(() => {
@@ -74,19 +99,54 @@ const EditableTextBox: React.FC<{
     }
   }, [tb.htmlContent, isEditing]);
 
+  // Immediately focus and place caret when entering edit mode (no double-click required!)
   useEffect(() => {
-    if (isEditing && editorRef.current) {
-      editorRef.current.focus();
-    }
+    if (!isEditing) return;
+    const focusNow = () => {
+      const el = editorRef.current;
+      if (!el) return;
+      if (document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+        placeCaretAtEnd(el);
+      }
+    };
+    focusNow();
+    const raf = requestAnimationFrame(focusNow);
+    return () => cancelAnimationFrame(raf);
   }, [isEditing]);
+
+  // Close editing cleanly ONLY when clicking outside this text box + its formatting toolbar
+  useEffect(() => {
+    if (!isEditing) return;
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && boxContainerRef.current?.contains(target)) {
+        return;
+      }
+      if (editorRef.current) {
+        const clean = sanitizeHtml(editorRef.current.innerHTML);
+        onChange({ htmlContent: clean, plainText: editorRef.current.innerText }, true);
+      }
+      onStopEdit();
+    };
+    // Use capture phase so clicking buttons/canvas outside always commits cleanly
+    document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+    };
+  }, [isEditing, onChange, onStopEdit]);
+
+  const syncEditorContent = (commitHistory: boolean) => {
+    if (!editorRef.current) return;
+    const clean = sanitizeHtml(editorRef.current.innerHTML);
+    onChange({ htmlContent: clean, plainText: editorRef.current.innerText }, commitHistory);
+  };
 
   const applyFormat = (cmd: string, value?: string) => {
     if (readOnly) return;
+    editorRef.current?.focus({ preventScroll: true });
     document.execCommand(cmd, false, value);
-    if (editorRef.current) {
-      const clean = sanitizeHtml(editorRef.current.innerHTML);
-      onChange({ htmlContent: clean, plainText: editorRef.current.innerText }, true);
-    }
+    syncEditorContent(true);
   };
 
   const handleDragStart = (mode: 'move' | 'resize', e: React.PointerEvent) => {
@@ -126,6 +186,7 @@ const EditableTextBox: React.FC<{
 
   return (
     <div
+      ref={boxContainerRef}
       style={{
         position: 'absolute',
         left: tb.x,
@@ -141,6 +202,10 @@ const EditableTextBox: React.FC<{
         if (!interactive && !isEditing) return;
         e.stopPropagation();
         onSelect();
+        // Single-click directly enters edit mode when using the Text tool
+        if (isTextTool && !readOnly && !isEditing) {
+          onStartEdit();
+        }
       }}
       onDoubleClick={(e) => {
         if (readOnly) return;
@@ -161,16 +226,28 @@ const EditableTextBox: React.FC<{
       {isEditing && !readOnly && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
           style={{ transform: `scale(${1 / Math.max(0.45, scale)})`, transformOrigin: 'bottom left' }}
           className="absolute -top-11 left-0 flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] shadow-xl text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap z-50"
         >
           <select
+            aria-label="Font family"
             value={tb.fontFamily}
-            onChange={(e) => onChange({ fontFamily: e.target.value }, true)}
-            className="bg-slate-100 dark:bg-[#12151E] rounded px-1.5 py-0.5 text-[11px] outline-none max-w-[100px]"
+            onChange={(e) => {
+              const nextFont = e.target.value;
+              onChange({ fontFamily: nextFont }, true);
+              // Keep typing flow smooth after picking a font
+              requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }));
+            }}
+            className="bg-slate-100 dark:bg-[#12151E] text-slate-800 dark:text-slate-100 rounded px-1.5 py-0.5 text-[11px] outline-none max-w-[125px] cursor-pointer"
           >
             {FONT_FAMILIES.map((f) => (
-              <option key={f.label} value={f.value}>
+              <option
+                key={f.label}
+                value={f.value}
+                style={{ fontFamily: f.value }}
+                className="bg-white dark:bg-[#1A1F2B] text-slate-900 dark:text-slate-100"
+              >
                 {f.label}
               </option>
             ))}
@@ -181,39 +258,99 @@ const EditableTextBox: React.FC<{
             min={10}
             max={72}
             value={tb.fontSize}
-            onChange={(e) => onChange({ fontSize: Math.max(10, Math.min(72, Number(e.target.value) || 15)) }, true)}
-            className="w-11 px-1 py-0.5 text-[11px] font-mono tabular-nums rounded bg-slate-100 dark:bg-[#12151E] outline-none"
+            onChange={(e) =>
+              onChange({ fontSize: Math.max(10, Math.min(72, Number(e.target.value) || 16)) }, true)
+            }
+            className="w-11 px-1 py-0.5 text-[11px] font-mono tabular-nums rounded bg-slate-100 dark:bg-[#12151E] text-slate-800 dark:text-slate-100 outline-none"
             title="Font size"
           />
 
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); applyFormat('bold'); }} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]" title="Bold">
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applyFormat('bold');
+            }}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            title="Bold"
+          >
             <Bold className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); applyFormat('italic'); }} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]" title="Italic">
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applyFormat('italic');
+            }}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            title="Italic"
+          >
             <Italic className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); applyFormat('underline'); }} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]" title="Underline">
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applyFormat('underline');
+            }}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            title="Underline"
+          >
             <Underline className="w-3.5 h-3.5" />
           </button>
 
           <span className="w-px h-4 bg-slate-200 dark:bg-[#2D3548] mx-0.5" />
 
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); applyFormat('insertUnorderedList'); }} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]" title="Bullet List">
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applyFormat('insertUnorderedList');
+            }}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            title="Bullet List"
+          >
             <List className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onMouseDown={(e) => { e.preventDefault(); applyFormat('insertOrderedList'); }} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]" title="Numbered List">
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applyFormat('insertOrderedList');
+            }}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            title="Numbered List"
+          >
             <ListOrdered className="w-3.5 h-3.5" />
           </button>
 
           <span className="w-px h-4 bg-slate-200 dark:bg-[#2D3548] mx-0.5" />
 
-          <button type="button" onClick={() => onChange({ align: 'left' }, true)} className={`p-1 rounded ${tb.align === 'left' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`} title="Align left">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onChange({ align: 'left' }, true)}
+            className={`p-1 rounded ${tb.align === 'left' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`}
+            title="Align left"
+          >
             <AlignLeft className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => onChange({ align: 'center' }, true)} className={`p-1 rounded ${tb.align === 'center' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`} title="Align center">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onChange({ align: 'center' }, true)}
+            className={`p-1 rounded ${tb.align === 'center' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`}
+            title="Align center"
+          >
             <AlignCenter className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => onChange({ align: 'right' }, true)} className={`p-1 rounded ${tb.align === 'right' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`} title="Align right">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onChange({ align: 'right' }, true)}
+            className={`p-1 rounded ${tb.align === 'right' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`}
+            title="Align right"
+          >
             <AlignRight className="w-3.5 h-3.5" />
           </button>
 
@@ -231,14 +368,27 @@ const EditableTextBox: React.FC<{
           <select
             title="Box background"
             value={tb.backgroundColor}
-            onChange={(e) => onChange({ backgroundColor: e.target.value }, true)}
-            className="bg-slate-100 dark:bg-[#12151E] rounded px-1 py-0.5 text-[11px] outline-none"
+            onChange={(e) => {
+              onChange({ backgroundColor: e.target.value }, true);
+              requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }));
+            }}
+            className="bg-slate-100 dark:bg-[#12151E] text-slate-800 dark:text-slate-100 rounded px-1 py-0.5 text-[11px] outline-none cursor-pointer"
           >
-            <option value="transparent">No Fill</option>
-            <option value="rgba(26, 31, 43, 0.85)">Dark Card</option>
-            <option value="rgba(255, 255, 255, 0.92)">White Card</option>
-            <option value="rgba(254, 240, 138, 0.22)">Sticky Yellow</option>
-            <option value="rgba(59, 130, 246, 0.16)">Cobalt Tint</option>
+            <option value="transparent" className="bg-white dark:bg-[#1A1F2B]">
+              No Fill
+            </option>
+            <option value="rgba(26, 31, 43, 0.85)" className="bg-white dark:bg-[#1A1F2B]">
+              Dark Card
+            </option>
+            <option value="rgba(255, 255, 255, 0.92)" className="bg-white dark:bg-[#1A1F2B]">
+              White Card
+            </option>
+            <option value="rgba(254, 240, 138, 0.22)" className="bg-white dark:bg-[#1A1F2B]">
+              Sticky Yellow
+            </option>
+            <option value="rgba(59, 130, 246, 0.16)" className="bg-white dark:bg-[#1A1F2B]">
+              Cobalt Tint
+            </option>
           </select>
 
           <button
@@ -270,17 +420,25 @@ const EditableTextBox: React.FC<{
         ref={editorRef}
         contentEditable={isEditing && !readOnly}
         suppressContentEditableWarning
+        data-placeholder="Type here..."
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            syncEditorContent(true);
+            onStopEdit();
+          }
+        }}
         onInput={(e) => {
           const el = e.currentTarget;
           const clean = sanitizeHtml(el.innerHTML);
           onChange({ htmlContent: clean, plainText: el.innerText }, false);
         }}
         onBlur={() => {
+          // Only save text content on blur — do NOT close edit mode here,
+          // so interacting with Font, Size, Color, or Fill controls in the toolbar works seamlessly!
           if (isEditing && editorRef.current) {
-            const clean = sanitizeHtml(editorRef.current.innerHTML);
-            onChange({ htmlContent: clean, plainText: editorRef.current.innerText }, true);
+            syncEditorContent(true);
           }
-          onStopEdit();
         }}
         style={{
           fontFamily: tb.fontFamily,
@@ -291,7 +449,11 @@ const EditableTextBox: React.FC<{
           lineHeight: 1.48,
           minHeight: tb.height,
         }}
-        className="w-full px-2.5 py-1.5 rounded-md outline-none break-words [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+        className={`w-full px-2.5 py-1.5 rounded-md outline-none break-words cursor-text [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ${
+          isEditing
+            ? "empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400/70 empty:before:pointer-events-none"
+            : ''
+        }`}
       />
 
       {/* Bottom-right resize handle */}
@@ -322,6 +484,7 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
   onDeleteTextBox,
 }) => {
   const interactive = activeTool === 'text' || activeTool === 'select';
+  const isTextTool = activeTool === 'text';
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-10">
@@ -340,6 +503,7 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
             tb={tb}
             isEditing={editingTextId === tb.id}
             isSelected={selectedTextIds.has(tb.id)}
+            isTextTool={isTextTool}
             interactive={interactive}
             readOnly={readOnly}
             scale={viewport.scale}

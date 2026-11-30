@@ -14,13 +14,13 @@ import {
   Sparkles,
   Type,
   Undo2,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import type { CanvasToolType, PenPreset } from '../types';
 import { ColorWheel } from './ColorWheel';
 
 const WHEEL_POS_STORAGE_KEY = 'skribble_wheel_pos_v1';
+const WHEEL_SIZE = 220;
 
 function loadWheelPos(): { right: number; top: number } {
   try {
@@ -79,6 +79,7 @@ interface RadialToolWheelProps {
   penPresets: PenPreset[];
   color: string;
   size: number;
+  toolWidths: Record<string, number>;
   opacity: number;
   smoothness: number;
   pencilTextured: boolean;
@@ -157,12 +158,132 @@ function toolIconFor(tool: CanvasToolType) {
   }
 }
 
-export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
+const EditablePxValue: React.FC<{
+  value: number;
+  min: number;
+  max: number;
+  decimals?: number;
+  onCommit: (next: number) => void;
+}> = ({ value, min, max, decimals = 1, onCommit }) => {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  const commit = () => {
+    const parsed = Number(draft);
+    if (draft.trim() !== '' && Number.isFinite(parsed)) {
+      const clamped = Math.max(min, Math.min(max, Number(parsed.toFixed(decimals))));
+      onCommit(clamped);
+    }
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <span className="inline-flex items-center gap-0.5">
+        <input
+          autoFocus
+          type="number"
+          min={min}
+          max={max}
+          step={decimals > 0 ? 0.1 : 1}
+          value={draft}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') commit();
+            if (e.key === 'Escape') setEditing(false);
+          }}
+          className="w-14 px-1.5 py-0.5 text-right rounded bg-slate-100 dark:bg-[#11151E] border border-blue-500 font-mono tabular-nums text-[11px] font-semibold text-slate-900 dark:text-white outline-none"
+          aria-label="Enter exact pixel width"
+        />
+        <span className="font-mono text-[10px] text-slate-400">px</span>
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setDraft(decimals > 0 ? value.toFixed(decimals) : String(Math.round(value)));
+        setEditing(true);
+      }}
+      title="Click to type exact px width"
+      className="px-1.5 py-0.5 -mr-1 rounded font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-100 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 border border-transparent hover:border-blue-500/30 transition-colors cursor-text"
+    >
+      {decimals > 0 ? value.toFixed(decimals) : Math.round(value)} px
+    </button>
+  );
+};
+
+const WidthStrokePreview: React.FC<{
+  isEraser: boolean;
+  eraserMode: CanvasToolType;
+  size: number;
+  eraserSize: number;
+  color: string;
+  opacity: number;
+  activeTool: CanvasToolType;
+}> = ({ isEraser, eraserMode, size, eraserSize, color, opacity, activeTool }) => {
+  const isLightStroke = (() => {
+    const clean = color.replace('#', '');
+    if (clean.length !== 6) return false;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62;
+  })();
+
+  if (isEraser) {
+    const visualRadius = Math.min(22, Math.max(3, eraserSize * 0.5));
+    const accent = eraserMode === 'partial-eraser' ? '#F59E0B' : '#EF4444';
+    return (
+      <div className="h-14 w-full rounded-xl bg-slate-100/90 dark:bg-[#11151E] border border-slate-200/80 dark:border-[#252D3D] flex items-center justify-center overflow-hidden relative">
+        <div
+          className="rounded-full transition-all duration-100"
+          style={{
+            width: visualRadius * 2,
+            height: visualRadius * 2,
+            border: `1.5px solid ${accent}`,
+            backgroundColor: eraserMode === 'partial-eraser' ? 'rgba(245,158,11,0.14)' : 'rgba(239,68,68,0.14)',
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`h-14 w-full rounded-xl border flex items-center justify-center overflow-hidden relative ${
+        isLightStroke
+          ? 'bg-[#161B24] border-slate-700/80'
+          : 'bg-slate-50 dark:bg-[#232A37] border-slate-200/80 dark:border-[#303A4D]'
+      }`}
+    >
+      <svg viewBox="0 0 200 56" className="w-full h-full" aria-hidden="true">
+        <path
+          d="M 20 34 C 58 10, 96 46, 134 26 C 154 16, 168 24, 180 28"
+          fill="none"
+          stroke={color}
+          strokeOpacity={opacity}
+          strokeWidth={Math.max(0.5, size)}
+          strokeLinecap={activeTool === 'highlighter' ? 'butt' : 'round'}
+          strokeLinejoin="round"
+        />
+      </svg>
+    </div>
+  );
+};
+
+export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   activeTool,
   activePresetId,
   penPresets,
   color,
   size,
+  toolWidths,
   opacity,
   smoothness,
   pencilTextured,
@@ -227,8 +348,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
     const clampToParent = () => {
       const parent = rootRef.current?.offsetParent as HTMLElement | null;
       if (!parent) return;
-      const maxRight = Math.max(8, parent.clientWidth - 224 - 8);
-      const maxTop = Math.max(8, parent.clientHeight - 224 - 8);
+      const maxRight = Math.max(8, parent.clientWidth - WHEEL_SIZE - 8);
+      const maxTop = Math.max(8, parent.clientHeight - WHEEL_SIZE - 8);
       setWheelPos((prev) => ({
         right: Math.min(maxRight, Math.max(8, prev.right)),
         top: Math.min(maxTop, Math.max(8, prev.top)),
@@ -272,8 +393,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
       }
 
       const parent = rootRef.current?.offsetParent as HTMLElement | null;
-      const maxRight = parent ? Math.max(8, parent.clientWidth - 224 - 8) : 1200;
-      const maxTop = parent ? Math.max(8, parent.clientHeight - 224 - 8) : 800;
+      const maxRight = parent ? Math.max(8, parent.clientWidth - WHEEL_SIZE - 8) : 1200;
+      const maxTop = parent ? Math.max(8, parent.clientHeight - WHEEL_SIZE - 8) : 800;
 
       setWheelPos({
         right: Math.min(maxRight, Math.max(8, d.origRight - dx)),
@@ -304,34 +425,37 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
     window.addEventListener('pointercancel', onWindowUp);
   };
 
+  const formatSlotWidth = (val: number) =>
+    Number.isInteger(val) ? String(val) : val.toFixed(1);
+
   // Build 8 radial tool slots around the Concepts-style wheel (from -144° around to +144°, leaving right side for Undo/Redo!)
   const slots: WheelSlot[] = [
     {
       id: 'slot-pen',
       tool: 'pen',
       label: 'Pen',
-      sizeLabel: `${penPresets[0]?.size ?? 3.5}`,
+      sizeLabel: formatSlotWidth(toolWidths.pen ?? penPresets[0]?.size ?? 3.5),
       preset: penPresets.find((p) => p.tool === 'pen'),
     },
     {
       id: 'slot-pencil',
       tool: 'pencil',
       label: 'Pencil',
-      sizeLabel: `${penPresets.find((p) => p.tool === 'pencil')?.size ?? 4}`,
+      sizeLabel: formatSlotWidth(toolWidths.pencil ?? penPresets.find((p) => p.tool === 'pencil')?.size ?? 4),
       preset: penPresets.find((p) => p.tool === 'pencil'),
     },
     {
       id: 'slot-fountain',
       tool: 'fountain',
       label: 'Fountain',
-      sizeLabel: `${penPresets.find((p) => p.tool === 'fountain')?.size ?? 5}`,
+      sizeLabel: formatSlotWidth(toolWidths.fountain ?? penPresets.find((p) => p.tool === 'fountain')?.size ?? 5),
       preset: penPresets.find((p) => p.tool === 'fountain'),
     },
     {
       id: 'slot-brush',
       tool: 'brush',
       label: 'Brush',
-      sizeLabel: `${penPresets.find((p) => p.tool === 'brush')?.size ?? 10}`,
+      sizeLabel: formatSlotWidth(toolWidths.brush ?? penPresets.find((p) => p.tool === 'brush')?.size ?? 10),
       preset: penPresets.find((p) => p.tool === 'brush'),
     },
     {
@@ -349,7 +473,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
       id: 'slot-highlighter',
       tool: 'highlighter',
       label: 'Highlight',
-      sizeLabel: `${penPresets.find((p) => p.tool === 'highlighter')?.size ?? 22}`,
+      sizeLabel: formatSlotWidth(toolWidths.highlighter ?? penPresets.find((p) => p.tool === 'highlighter')?.size ?? 22),
       preset: penPresets.find((p) => p.tool === 'highlighter'),
     },
     {
@@ -359,12 +483,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
     },
   ];
 
-  // Wheel geometry (224px diameter — spacious, neat, and crisp in the top-right corner)
-  const W = 224;
+  // Balanced wheel geometry (220px diameter — crisp spacing so every label & icon breathes cleanly)
+  const W = WHEEL_SIZE;
   const cx = W / 2;
   const cy = W / 2;
-  const rOut = 108;
+  const rOut = 106;
   const rIn = 62;
+  const fanCx = 580 - cx;
+  const fanCy = cy;
 
   // 8 slots arranged clockwise from 140° (bottom-right-ish) around left & top to 50° (top-right):
   // Leaving 52°..138° on the right rim for Undo (52°..94°) and Redo (96°..138°)!
@@ -426,12 +552,12 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                 animate={{ opacity: 1, scale: 1, rotate: 0 }}
                 exit={{ opacity: 0, scale: 0.36, rotate: 24 }}
                 transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.75 }}
-                style={{ transformOrigin: '468px 112px' }}
+                style={{ transformOrigin: `${fanCx}px ${fanCy}px` }}
                 className="w-full h-full pointer-events-none drop-shadow-2xl"
               >
-                {/* Subtle translucent backing arc centered on the wheel hub (468, 112) */}
+                {/* Subtle translucent backing arc centered on the wheel hub */}
                 <path
-                  d={wedgePath(468, 112, 114, 444, 175, 278)}
+                  d={wedgePath(fanCx, fanCy, rOut + 6, 444, 175, 278)}
                   fill="rgba(16, 20, 28, 0.86)"
                   stroke="rgba(255,255,255,0.08)"
                   strokeWidth={1}
@@ -443,7 +569,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                   const startA = 178 + idx * 8.1;
                   const endA = startA + 7.4;
                   const midA = (startA + endA) / 2;
-                  const labelPt = polarToCartesian(468, 112, 248, midA);
+                  const labelPt = polarToCartesian(fanCx, fanCy, 248, midA);
                   const selected = color.toUpperCase() === sw.hex.toUpperCase();
                   return (
                     <g
@@ -452,7 +578,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                       onClick={() => onChangeColor(sw.hex)}
                     >
                       <path
-                        d={wedgePath(468, 112, 228, 268, startA, endA)}
+                        d={wedgePath(fanCx, fanCy, 228, 268, startA, endA)}
                         fill={sw.hex}
                         stroke={selected ? '#3B82F6' : 'rgba(15,23,42,0.45)'}
                         strokeWidth={selected ? 2.5 : 0.8}
@@ -481,7 +607,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                   return spoke.shades.map((sh, bandIdx) => {
                     const rInner = 280 + bandIdx * 38;
                     const rOuter = rInner + 35;
-                    const labelPt = polarToCartesian(468, 112, (rInner + rOuter) / 2, midA);
+                    const labelPt = polarToCartesian(fanCx, fanCy, (rInner + rOuter) / 2, midA);
                     const selected = color.toUpperCase() === sh.hex.toUpperCase();
                     return (
                       <g
@@ -490,7 +616,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                         onClick={() => onChangeColor(sh.hex)}
                       >
                         <path
-                          d={wedgePath(468, 112, rInner, rOuter, startA, endA)}
+                          d={wedgePath(fanCx, fanCy, rInner, rOuter, startA, endA)}
                           fill={sh.hex}
                           stroke={selected ? '#FFFFFF' : 'rgba(15,23,42,0.35)'}
                           strokeWidth={selected ? 2.5 : 0.7}
@@ -520,7 +646,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                 animate={{ opacity: 1, scale: 1, x: 0 }}
                 exit={{ opacity: 0, scale: 0.9, x: 18 }}
                 transition={{ type: 'spring', stiffness: 440, damping: 30 }}
-                className="pointer-events-auto absolute top-2 right-[236px] w-72 bg-white/95 dark:bg-[#161B24]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-4"
+                className="pointer-events-auto absolute top-2 right-[204px] w-72 bg-white/95 dark:bg-[#161B24]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-4"
               >
                 <div className="flex items-center justify-between mb-3">
                   <span className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -552,7 +678,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
               animate={{ opacity: 1, scale: 1, x: 0 }}
               exit={{ opacity: 0, scale: 0.85, x: 12 }}
               transition={{ duration: 0.18, delay: 0.04 }}
-              className="pointer-events-auto absolute top-[148px] right-[236px] flex flex-col items-end gap-1.5"
+              className="pointer-events-auto absolute top-[128px] right-[204px] flex flex-col items-end gap-1.5"
             >
               {(['copic', 'hsl', 'rgb'] as const).map((m) => (
                 <button
@@ -579,24 +705,47 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
           <div className="fixed inset-0 z-20" onMouseDown={() => setActivePopover(null)} />
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className={`absolute ${openPopoverAbove ? 'bottom-[232px]' : 'top-[232px]'} right-0 z-40 w-60 bg-white/95 dark:bg-[#171C26]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs`}
+            className={`absolute ${openPopoverAbove ? 'bottom-[200px]' : 'top-[200px]'} right-0 z-40 w-60 bg-white/95 dark:bg-[#171C26]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs`}
           >
             {activePopover === 'width' ? (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
                   <span className="font-display font-semibold text-slate-900 dark:text-white">
                     {isEraserActive ? 'Eraser Size' : 'Pen Width'}
                   </span>
-                  <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-100">
-                    {isEraserActive ? eraserSize : displaySize.toFixed(1)}
-                  </span>
+                  {isEraserActive ? (
+                    <EditablePxValue
+                      value={eraserSize}
+                      min={4}
+                      max={100}
+                      decimals={0}
+                      onCommit={onChangeEraserSize}
+                    />
+                  ) : (
+                    <EditablePxValue
+                      value={size}
+                      min={0.5}
+                      max={activeTool === 'highlighter' ? 64 : 48}
+                      decimals={1}
+                      onCommit={onChangeSize}
+                    />
+                  )}
                 </div>
+                <WidthStrokePreview
+                  isEraser={isEraserActive}
+                  eraserMode={activeTool}
+                  size={size}
+                  eraserSize={eraserSize}
+                  color={color}
+                  opacity={opacity}
+                  activeTool={activeTool}
+                />
                 {isEraserActive ? (
                   <input
                     type="range"
                     min={6}
                     max={64}
-                    value={eraserSize}
+                    value={Math.min(64, Math.max(6, eraserSize))}
                     onChange={(e) => onChangeEraserSize(Number(e.target.value))}
                     className="w-full accent-blue-500"
                   />
@@ -606,7 +755,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                     min={0.5}
                     max={activeTool === 'highlighter' ? 48 : 32}
                     step={0.5}
-                    value={size}
+                    value={Math.min(activeTool === 'highlighter' ? 48 : 32, Math.max(0.5, size))}
                     onChange={(e) => onChangeSize(Number(e.target.value))}
                     className="w-full accent-blue-500"
                   />
@@ -718,16 +867,31 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                     Partial Ink
                   </button>
                 </div>
-                <div className="space-y-1">
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
                     <span>Eraser Size</span>
-                    <span className="font-mono tabular-nums">{eraserSize} px</span>
+                    <EditablePxValue
+                      value={eraserSize}
+                      min={4}
+                      max={100}
+                      decimals={0}
+                      onCommit={onChangeEraserSize}
+                    />
                   </div>
+                  <WidthStrokePreview
+                    isEraser
+                    eraserMode={activeTool}
+                    size={size}
+                    eraserSize={eraserSize}
+                    color={color}
+                    opacity={opacity}
+                    activeTool={activeTool}
+                  />
                   <input
                     type="range"
                     min={6}
                     max={64}
-                    value={eraserSize}
+                    value={Math.min(64, Math.max(6, eraserSize))}
                     onChange={(e) => onChangeEraserSize(Number(e.target.value))}
                     className="w-full accent-blue-500"
                   />
@@ -735,18 +899,33 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
               </>
             ) : (
               <>
-                {/* Size */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                {/* Size with live preview & click-to-type exact px */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
                     <span>Width</span>
-                    <span className="font-mono tabular-nums">{size.toFixed(1)} px</span>
+                    <EditablePxValue
+                      value={size}
+                      min={0.5}
+                      max={activeTool === 'highlighter' ? 64 : 48}
+                      decimals={1}
+                      onCommit={onChangeSize}
+                    />
                   </div>
+                  <WidthStrokePreview
+                    isEraser={false}
+                    eraserMode={activeTool}
+                    size={size}
+                    eraserSize={eraserSize}
+                    color={color}
+                    opacity={opacity}
+                    activeTool={activeTool}
+                  />
                   <input
                     type="range"
                     min={0.5}
                     max={activeTool === 'highlighter' ? 48 : 32}
                     step={0.5}
-                    value={size}
+                    value={Math.min(activeTool === 'highlighter' ? 48 : 32, Math.max(0.5, size))}
                     onChange={(e) => onChangeSize(Number(e.target.value))}
                     className="w-full accent-blue-500"
                   />
@@ -930,7 +1109,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
           {slots.map((slot, idx) => {
             const [sA, eA] = slotAngles[idx];
             const midA = (sA + eA) / 2;
-            const iconRadius = slot.sizeLabel ? rIn + 18 : (rIn + rOut) / 2;
+            const iconRadius = slot.sizeLabel ? rIn + 17.5 : (rIn + rOut) / 2;
             const iconPt = polarToCartesian(cx, cy, iconRadius, midA);
             const isActive =
               activeTool === slot.tool ||
@@ -942,9 +1121,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                 key={slot.id}
                 className="cursor-pointer group"
                 onClick={() => {
-                  if (slot.preset && !isActive) {
-                    onSelectPreset(slot.preset);
-                  } else if (isActive) {
+                  if (isActive) {
                     setActivePopover((v) => (v === 'all' ? null : 'all'));
                   } else {
                     onSelectTool(slot.tool);
@@ -975,15 +1152,15 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
                         : 'fill-slate-500 dark:fill-slate-400 font-mono pointer-events-none'
                     }
                   >
-                    {isActive ? displaySize.toFixed(displaySize < 10 ? 1 : 0) : slot.sizeLabel}
+                    {isActive ? formatSlotWidth(displaySize) : slot.sizeLabel}
                   </text>
                 )}
                 {/* Icon positioned inside wedge via foreignObject */}
                 <foreignObject
-                  x={iconPt.x - 10}
-                  y={iconPt.y - 10}
-                  width={20}
-                  height={20}
+                  x={iconPt.x - 8.5}
+                  y={iconPt.y - 8.5}
+                  width={17}
+                  height={17}
                   className="pointer-events-none overflow-visible"
                 >
                   <div className="w-full h-full flex items-center justify-center">
@@ -1020,7 +1197,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
             {(() => {
               const p = polarToCartesian(cx, cy, (rIn + rOut) / 2, (undoArc[0] + undoArc[1]) / 2);
               return (
-                <foreignObject x={p.x - 9} y={p.y - 9} width={18} height={18} className="pointer-events-none">
+                <foreignObject x={p.x - 8.5} y={p.y - 8.5} width={17} height={17} className="pointer-events-none">
                   <div className="w-full h-full flex items-center justify-center">
                     <Undo2 className="w-4 h-4 text-slate-700 dark:text-slate-200" />
                   </div>
@@ -1044,7 +1221,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
             {(() => {
               const p = polarToCartesian(cx, cy, (rIn + rOut) / 2, (redoArc[0] + redoArc[1]) / 2);
               return (
-                <foreignObject x={p.x - 9} y={p.y - 9} width={18} height={18} className="pointer-events-none">
+                <foreignObject x={p.x - 8.5} y={p.y - 8.5} width={17} height={17} className="pointer-events-none">
                   <div className="w-full h-full flex items-center justify-center">
                     <Redo2 className="w-4 h-4 text-slate-700 dark:text-slate-200" />
                   </div>
@@ -1064,7 +1241,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
           />
         </svg>
 
-        {/* Inner Hub Interactive Controls (Width top, Color center, Pressure bottom-left, Opacity bottom-right) */}
+        {/* Inner Hub Interactive Controls (Width top, Color center, Smoothness bottom-left, Opacity bottom-right) */}
         <button
           type="button"
           onClick={() => {
@@ -1072,7 +1249,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
             setActivePopover((v) => (v === 'width' ? null : 'width'));
           }}
           title="Adjust pen width"
-          className={`absolute top-[63px] left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[11px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
+          className={`absolute top-[60px] left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[11px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'width'
               ? 'bg-blue-600/20 text-blue-600 dark:text-blue-400'
               : 'text-slate-800 dark:text-slate-100 hover:bg-black/10 dark:hover:bg-white/10'
@@ -1103,7 +1280,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
             setActivePopover((v) => (v === 'smoothness' ? null : 'smoothness'));
           }}
           title="Adjust smoothness (0% raw — 100% straight line)"
-          className={`absolute top-[137px] left-[69px] w-[40px] py-0.5 rounded text-center text-[10px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
+          className={`absolute top-[134px] left-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'smoothness'
               ? 'bg-blue-600/20 text-blue-600 dark:text-blue-400'
               : 'text-slate-700 dark:text-slate-200 hover:text-blue-400 hover:bg-black/10 dark:hover:bg-white/10'
@@ -1120,7 +1297,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
             setActivePopover((v) => (v === 'opacity' ? null : 'opacity'));
           }}
           title="Adjust opacity"
-          className={`absolute top-[137px] right-[69px] w-[40px] py-0.5 rounded text-center text-[10px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
+          className={`absolute top-[134px] right-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'opacity'
               ? 'bg-blue-600/20 text-blue-600 dark:text-blue-400'
               : 'text-slate-700 dark:text-slate-200 hover:text-blue-400 hover:bg-black/10 dark:hover:bg-white/10'
@@ -1128,20 +1305,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = ({
         >
           {Math.round(opacity * 100)}%
         </button>
-
-        {/* Settings trigger at bottom-right corner outside wheel */}
-        <button
-          type="button"
-          onClick={() => {
-            setColorFanOpen(false);
-            setActivePopover((v) => (v === 'all' ? null : 'all'));
-          }}
-          title="More tools & brush settings"
-          className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-white dark:bg-[#232B36] border border-slate-200 dark:border-[#364152] flex items-center justify-center text-slate-500 dark:text-slate-300 hover:text-blue-500 shadow"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-        </button>
       </div>
     </div>
   );
-};
+});

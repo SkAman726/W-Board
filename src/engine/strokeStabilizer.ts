@@ -61,7 +61,7 @@ class OneEuroAxis {
     this.prevRaw = initial ?? null;
   }
 
-  filter(raw: number, dtSec: number, minCutoff: number, beta: number, dCutoff = 1.2): number {
+  filter(raw: number, dtSec: number, minCutoff: number, beta: number, dCutoff = 1.0): number {
     if (this.prevRaw === null) {
       this.prevRaw = raw;
       return this.xFilter.filter(raw, 1);
@@ -80,17 +80,24 @@ export interface StabilizerParams {
   minCutoff: number;
   beta: number;
   emaWeight: number;
-  wmaRadius: number;
-  wmaBlend: number;
-  straightenStrength: number;
-  straightenPasses: number;
+  /** Spatial Gaussian kernel standard deviation in world pixels along arc length */
+  sigmaPx: number;
+  /** Endpoint-preserving straight chord blend for very high smoothness (65..99%) */
+  chordPull: number;
+  /** Chaikin corner-cutting polish passes for silky curvature continuity */
+  chaikinPasses: number;
 }
 
 /**
- * Map a 0..100 smoothness percentage continuously onto adaptive low-latency filter parameters.
- * - 0%   -> Complete bypass (raw stylus capture).
- * - 1-99 -> Progressive One Euro + corner-preserving WMA + chord straightening.
- * - 100% -> Straight-line mode from initial pointer position to final pointer position.
+ * Map a 0..100 smoothness percentage continuously onto perceptually uniform
+ * arc-length spatial fairing + low-latency real-time stabilization parameters.
+ * - 0%   -> Complete bypass (raw stylus/mouse capture).
+ * - 5%   -> Silky micro-jitter polish while preserving full wave amplitude.
+ * - 10%  -> Clean, fluid handwriting & sketch smoothing.
+ * - 25%  -> Graceful calligraphic curve fairing (melts jagged kinks into round arcs).
+ * - 50%  -> Strong Concepts-style wave damping into broad, sweeping curves.
+ * - 75%+ -> Architectural drafting glide progressively approaching a taut chord.
+ * - 100% -> Perfectly straight line from start to end.
  */
 export function getStabilizerParams(smoothnessPercent: number): StabilizerParams {
   const sPct = clamp(Math.round(smoothnessPercent), 0, 100);
@@ -103,28 +110,27 @@ export function getStabilizerParams(smoothnessPercent: number): StabilizerParams
       minCutoff: 999,
       beta: 10,
       emaWeight: 1,
-      wmaRadius: 0,
-      wmaBlend: 0,
-      straightenStrength: 0,
-      straightenPasses: 0,
+      sigmaPx: 0,
+      chordPull: 0,
+      chaikinPasses: 0,
     };
   }
 
-  // Exponentially decreasing minCutoff so 5% is feather-light (~15Hz) and 50% is silky (~2.8Hz)
-  const minCutoff = 18 * Math.pow(0.032, Math.pow(s, 0.85));
-  // Velocity adaptation factor keeps fast writing responsive while still stabilizing slow jitter
-  const beta = 0.42 * Math.pow(1 - s, 1.35) + 0.004;
-  // Short-distance micro-jitter gate (0.2px at 1% -> ~2.6px at 99%)
-  const minDist = 0.18 + 2.4 * Math.pow(s, 1.25);
-  // Subtle exponential smoothing blend (high alpha = follow raw closely; lower alpha = steadier)
-  const emaWeight = clamp(1 - 0.58 * Math.pow(s, 1.05), 0.34, 0.98);
-  // Corner-preserving weighted moving average
-  const wmaRadius = s < 0.12 ? 1 : s < 0.48 ? 2 : s < 0.78 ? 3 : 4;
-  const wmaBlend = clamp(Math.pow(s, 0.9) * 0.78, 0.04, 0.78);
-  // Progressive straightening pulls slightly wobbly/curved segments toward straighter chords
-  // while anchoring detected sharp corners so corners don't round unnecessarily.
-  const straightenStrength = s < 0.1 ? 0 : clamp(Math.pow((s - 0.1) / 0.9, 1.35) * 0.88, 0, 0.88);
-  const straightenPasses = s < 0.15 ? 0 : Math.min(18, Math.round(1 + Math.pow(s, 1.55) * 16));
+  // Real-time One Euro + EMA tuned so live preview already feels noticeably smoother even at 5-25%
+  const minCutoff = 12 * Math.pow(0.04, Math.pow(s, 0.85));
+  const beta = 0.085 * Math.pow(1 - s, 1.8) + 0.002;
+  const minDist = 0.35 + 2.2 * Math.pow(s, 1.1);
+  const emaWeight = clamp(1 - 0.68 * Math.pow(s, 0.85), 0.24, 0.94);
+
+  // Perceptually smooth spatial Gaussian sigma in pixels along arc length:
+  // 5% -> ~2.6px | 10% -> ~4.4px | 25% -> ~10.8px | 50% -> ~26.5px | 75% -> ~54px | 95% -> ~96px
+  const sigmaPx = 1.0 + 36 * Math.pow(s, 1.22) + 68 * Math.pow(s, 2.75);
+
+  // Gentle direct chord interpolation above 65% so 80% -> 99% glides continuously toward 100% straight line
+  const chordPull = s <= 0.65 ? 0 : clamp(Math.pow((s - 0.65) / 0.35, 1.5) * 0.72, 0, 0.72);
+
+  // 1 Chaikin pass from 5%+, 2 passes from 20%+ for ultra-clean C1/C2 flowing curves
+  const chaikinPasses = sPct >= 20 ? 2 : sPct >= 5 ? 1 : 0;
 
   return {
     smoothness: sPct,
@@ -132,122 +138,252 @@ export function getStabilizerParams(smoothnessPercent: number): StabilizerParams
     minCutoff,
     beta,
     emaWeight,
-    wmaRadius,
-    wmaBlend,
-    straightenStrength,
-    straightenPasses,
+    sigmaPx,
+    chordPull,
+    chaikinPasses,
   };
 }
 
 /**
- * Corner-preserving weighted moving average + progressive chord straightening.
- * Preserves endpoints exactly and reduces smoothing weight near sharp corners (> 36°).
+ * Resample a stroke uniformly along arc length so spatial Gaussian fairing behaves identically
+ * regardless of whether the user drew fast (sparse points) or slowly (dense points).
  */
-function applyCornerPreservingPostPass(pts: StrokePoint[], params: StabilizerParams): StrokePoint[] {
+function resampleUniformArc(pts: StrokePoint[], targetStep: number, maxSamples = 640): {
+  pts: StrokePoint[];
+  step: number;
+  totalLen: number;
+} {
   const n = pts.length;
-  if (n <= 2 || params.smoothness <= 0) return pts;
-
-  // Detect sharp corners in the incoming stabilized polyline so we avoid rounding them
-  const cornerProtection = new Float32Array(n);
-  cornerProtection[0] = 1;
-  cornerProtection[n - 1] = 1;
-  const stride = n > 14 ? 2 : 1;
-  for (let i = stride; i < n - stride; i++) {
-    const turn = turnAngleDeg(pts[i - stride], pts[i], pts[i + stride]);
-    // 32° -> 0 protection, 72°+ -> 0.92 protection (keeps corners crisp!)
-    cornerProtection[i] = clamp((turn - 32) / 40, 0, 0.92);
+  if (n <= 2) {
+    const d = n === 2 ? Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) : 0;
+    return { pts: pts.map((p) => ({ ...p })), step: Math.max(1, d), totalLen: d };
   }
 
-  let curr = pts.map((p) => ({ ...p }));
+  let totalLen = 0;
+  for (let i = 1; i < n; i++) {
+    totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  }
+  if (totalLen < 0.5) {
+    return { pts: pts.map((p) => ({ ...p })), step: 1, totalLen };
+  }
 
-  // 1. Single pass of corner-preserving Gaussian-like weighted moving average
-  if (params.wmaRadius > 0 && params.wmaBlend > 0.01) {
-    const next = curr.map((p) => ({ ...p }));
-    const R = params.wmaRadius;
-    for (let i = 1; i < n - 1; i++) {
-      const prot = cornerProtection[i];
-      const localBlend = params.wmaBlend * (1 - prot * 0.85);
-      if (localBlend <= 0.01) continue;
+  const count = clamp(Math.ceil(totalLen / Math.max(0.8, targetStep)) + 1, 3, maxSamples);
+  const step = totalLen / (count - 1);
 
-      let sumX = 0;
-      let sumY = 0;
-      let sumW = 0;
-      for (let k = -R; k <= R; k++) {
-        const j = i + k;
-        if (j < 0 || j >= n) continue;
-        const w = R + 1 - Math.abs(k);
-        sumX += curr[j].x * w;
-        sumY += curr[j].y * w;
-        sumW += w;
-      }
-      const avgX = sumX / sumW;
-      const avgY = sumY / sumW;
-      next[i].x = curr[i].x + (avgX - curr[i].x) * localBlend;
-      next[i].y = curr[i].y + (avgY - curr[i].y) * localBlend;
+  const out: StrokePoint[] = [{ ...pts[0] }];
+  let accum = 0;
+  let prev = pts[0];
+
+  for (let i = 1; i < n && out.length < count - 1; i++) {
+    const curr = pts[i];
+    let segLen = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    while (accum + segLen >= step && out.length < count - 1) {
+      const remain = step - accum;
+      const t = remain / Math.max(1e-6, segLen);
+      const np: StrokePoint = {
+        x: prev.x + (curr.x - prev.x) * t,
+        y: prev.y + (curr.y - prev.y) * t,
+        p: prev.p + (curr.p - prev.p) * t,
+        tx: prev.tx + (curr.tx - prev.tx) * t,
+        ty: prev.ty + (curr.ty - prev.ty) * t,
+        t: Math.round(prev.t + (curr.t - prev.t) * t),
+      };
+      out.push(np);
+      prev = np;
+      segLen = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+      accum = 0;
     }
+    accum += segLen;
+    prev = curr;
+  }
+
+  out.push({ ...pts[n - 1] });
+  return { pts: out, step, totalLen };
+}
+
+/**
+ * Chaikin's corner-cutting curve refinement (preserves exact start & end points).
+ * Eliminates any remaining polygonal faceting for silky-smooth Bezier-like curvature.
+ */
+function chaikinRefine(pts: StrokePoint[], passes: number): StrokePoint[] {
+  let curr = pts;
+  for (let pass = 0; pass < passes; pass++) {
+    const n = curr.length;
+    if (n < 3) return curr;
+    const next: StrokePoint[] = [{ ...curr[0] }];
+    for (let i = 0; i < n - 1; i++) {
+      const a = curr[i];
+      const b = curr[i + 1];
+      if (i > 0) {
+        next.push({
+          x: a.x * 0.75 + b.x * 0.25,
+          y: a.y * 0.75 + b.y * 0.25,
+          p: a.p * 0.75 + b.p * 0.25,
+          tx: a.tx * 0.75 + b.tx * 0.25,
+          ty: a.ty * 0.75 + b.ty * 0.25,
+          t: Math.round(a.t * 0.75 + b.t * 0.25),
+        });
+      }
+      if (i < n - 2) {
+        next.push({
+          x: a.x * 0.25 + b.x * 0.75,
+          y: a.y * 0.25 + b.y * 0.75,
+          p: a.p * 0.25 + b.p * 0.75,
+          tx: a.tx * 0.25 + b.tx * 0.75,
+          ty: a.ty * 0.25 + b.ty * 0.75,
+          t: Math.round(a.t * 0.25 + b.t * 0.75),
+        });
+      }
+    }
+    next.push({ ...curr[n - 1] });
     curr = next;
   }
+  return curr;
+}
 
-  // 2. Progressive chord straightening (higher smoothness => progressively straighter lines between corners)
-  if (params.straightenPasses > 0 && params.straightenStrength > 0.01) {
-    const alpha = clamp(0.18 + params.straightenStrength * 0.42, 0.12, 0.58);
-    // At very high smoothness (70%-99%), also blend gently toward the anchor-to-anchor chord
-    const globalChordPull =
-      params.smoothness >= 55
-        ? clamp(((params.smoothness - 55) / 44) * 0.55, 0, 0.55)
-        : 0;
+/**
+ * True Arc-Length Spatial Gaussian Curve Fairing with:
+ * - Reflected boundary padding + exact linear endpoint drift correction (zero tip kinks!)
+ * - Spatial-windowed sharp-cusp protection (>96° corners only, never kinks smooth waves!)
+ * - Progressive chord fairing at high smoothness (65–99%)
+ * - Chaikin curvature polish for fluid liquid-ink flow
+ */
+function applySpatialCurveFairing(
+  rawInput: StrokePoint[],
+  params: StabilizerParams,
+  isLivePreview = false
+): StrokePoint[] {
+  if (rawInput.length <= 2 || params.smoothness <= 0) return rawInput;
 
-    for (let pass = 0; pass < params.straightenPasses; pass++) {
-      const next = curr.map((p) => ({ ...p }));
-      for (let i = 1; i < n - 1; i++) {
-        const prot = cornerProtection[i];
-        const pull = alpha * (1 - prot * 0.92);
-        if (pull <= 0.005) continue;
-        const midX = (curr[i - 1].x + curr[i + 1].x) * 0.5;
-        const midY = (curr[i - 1].y + curr[i + 1].y) * 0.5;
-        next[i].x = curr[i].x + (midX - curr[i].x) * pull;
-        next[i].y = curr[i].y + (midY - curr[i].y) * pull;
-      }
-      curr = next;
-    }
+  const firstPt = rawInput[0];
+  const lastPt = rawInput[rawInput.length - 1];
 
-    if (globalChordPull > 0.01) {
-      // Partition at strong corners (protection >= 0.65) and pull each span gently toward its straight chord
-      const anchors: number[] = [0];
-      for (let i = 2; i < n - 2; i++) {
-        if (cornerProtection[i] >= 0.65 && i - anchors[anchors.length - 1] >= 4) {
-          anchors.push(i);
-        }
-      }
-      anchors.push(n - 1);
+  // Uniformly resample along arc length (coarser step during live preview for guaranteed 120fps)
+  const targetStep = isLivePreview
+    ? Math.max(2.5, params.sigmaPx * 0.22)
+    : Math.max(1.8, Math.min(3.5, params.sigmaPx * 0.16));
+  const { pts, step } = resampleUniformArc(rawInput, targetStep, isLivePreview ? 320 : 640);
+  const n = pts.length;
+  if (n <= 2) return pts;
 
-      for (let sIdx = 0; sIdx < anchors.length - 1; sIdx++) {
-        const aIdx = anchors[sIdx];
-        const bIdx = anchors[sIdx + 1];
-        if (bIdx - aIdx < 2) continue;
-        const aPt = curr[aIdx];
-        const bPt = curr[bIdx];
-        // Compute cumulative arc length inside span
-        let spanLen = 0;
-        const cum: number[] = [0];
-        for (let i = aIdx + 1; i <= bIdx; i++) {
-          spanLen += Math.hypot(curr[i].x - curr[i - 1].x, curr[i].y - curr[i - 1].y);
-          cum.push(spanLen);
-        }
-        if (spanLen < 1e-3) continue;
-        for (let i = aIdx + 1; i < bIdx; i++) {
-          const u = cum[i - aIdx] / spanLen;
-          const chordX = aPt.x + (bPt.x - aPt.x) * u;
-          const chordY = aPt.y + (bPt.y - aPt.y) * u;
-          const localPull = globalChordPull * (1 - cornerProtection[i]);
-          curr[i].x = curr[i].x + (chordX - curr[i].x) * localPull;
-          curr[i].y = curr[i].y + (chordY - curr[i].y) * localPull;
-        }
+  // Detect ONLY genuine sharp corners (> 108° over a ~9px chord) at low-to-medium smoothness (<= 35%)
+  // so letters like M/V/Z stay crisp during handwriting, while 35%+ curve fairing stays 100% kink-free!
+  const cuspLock = new Float32Array(n);
+  const cuspMaxLock = params.smoothness >= 35 ? 0 : clamp(0.52 * (1 - params.smoothness / 35), 0, 0.52);
+  if (cuspMaxLock > 0.02 && n >= 7) {
+    const win = clamp(Math.round(9 / step), 2, Math.floor((n - 1) / 3));
+    for (let i = win; i < n - win; i++) {
+      const turn = turnAngleDeg(pts[i - win], pts[i], pts[i + win]);
+      if (turn > 108) {
+        cuspLock[i] = clamp((turn - 108) / 32, 0, 1) * cuspMaxLock;
       }
     }
   }
 
-  return curr;
+  // Spatial Gaussian convolution with reflected boundary extension
+  const sigmaSamples = Math.max(0.55, params.sigmaPx / Math.max(0.5, step));
+  const radius = clamp(Math.ceil(sigmaSamples * 2.6), 1, Math.min(isLivePreview ? 48 : 96, n - 1));
+  const invTwoSigmaSq = 1 / (2 * sigmaSamples * sigmaSamples);
+
+  const weights = new Float64Array(radius * 2 + 1);
+  let weightSum = 0;
+  for (let k = -radius; k <= radius; k++) {
+    const w = Math.exp(-(k * k) * invTwoSigmaSq);
+    weights[k + radius] = w;
+    weightSum += w;
+  }
+  for (let k = 0; k < weights.length; k++) {
+    weights[k] /= weightSum;
+  }
+
+  const sampleReflected = (idx: number): { x: number; y: number; p: number } => {
+    if (idx >= 0 && idx < n) {
+      return pts[idx];
+    }
+    if (idx < 0) {
+      const m = Math.min(n - 1, -idx);
+      // Point-reflection across start point preserves tangent direction cleanly!
+      return {
+        x: 2 * pts[0].x - pts[m].x,
+        y: 2 * pts[0].y - pts[m].y,
+        p: pts[0].p,
+      };
+    }
+    const m = Math.max(0, 2 * (n - 1) - idx);
+    // Point-reflection across end point preserves tangent direction cleanly!
+    return {
+      x: 2 * pts[n - 1].x - pts[m].x,
+      y: 2 * pts[n - 1].y - pts[m].y,
+      p: pts[n - 1].p,
+    };
+  };
+
+  const smoothed: StrokePoint[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    let sx = 0;
+    let sy = 0;
+    let sp = 0;
+    for (let k = -radius; k <= radius; k++) {
+      const w = weights[k + radius];
+      const spPt = sampleReflected(i + k);
+      sx += spPt.x * w;
+      sy += spPt.y * w;
+      sp += spPt.p * w;
+    }
+
+    const lock = cuspLock[i];
+    const fx = lock > 0 ? sx + (pts[i].x - sx) * lock : sx;
+    const fy = lock > 0 ? sy + (pts[i].y - sy) * lock : sy;
+
+    smoothed[i] = {
+      x: fx,
+      y: fy,
+      p: sp,
+      tx: pts[i].tx,
+      ty: pts[i].ty,
+      t: pts[i].t,
+    };
+  }
+
+  // Exact endpoint-preserving linear drift correction (guarantees exact start & end with ZERO boundary kink!)
+  const driftStartX = firstPt.x - smoothed[0].x;
+  const driftStartY = firstPt.y - smoothed[0].y;
+  const driftEndX = lastPt.x - smoothed[n - 1].x;
+  const driftEndY = lastPt.y - smoothed[n - 1].y;
+
+  const invSpan = 1 / Math.max(1, n - 1);
+  for (let i = 0; i < n; i++) {
+    const u = i * invSpan;
+    smoothed[i].x += driftStartX * (1 - u) + driftEndX * u;
+    smoothed[i].y += driftStartY * (1 - u) + driftEndY * u;
+
+    // Progressive chord pull for high smoothness (65%..99%) so transition toward 100% is effortless
+    if (params.chordPull > 0.005) {
+      const chordX = firstPt.x + (lastPt.x - firstPt.x) * u;
+      const chordY = firstPt.y + (lastPt.y - firstPt.y) * u;
+      const pull = params.chordPull * (1 - cuspLock[i] * 0.5);
+      smoothed[i].x += (chordX - smoothed[i].x) * pull;
+      smoothed[i].y += (chordY - smoothed[i].y) * pull;
+    }
+  }
+
+  // Chaikin curvature polish (skip extra pass during live preview to stay lightweight)
+  const passes = isLivePreview ? Math.min(1, params.chaikinPasses) : params.chaikinPasses;
+  const refined = passes > 0 && smoothed.length <= 420 ? chaikinRefine(smoothed, passes) : smoothed;
+
+  // Decimate collinear / ultra-dense micro-points lightly after Chaikin so rendered paths stay fast & crisp
+  const out: StrokePoint[] = [refined[0]];
+  const keepStep = isLivePreview ? 2.2 : 1.6;
+  for (let i = 1; i < refined.length - 1; i++) {
+    const prev = out[out.length - 1];
+    if (Math.hypot(refined[i].x - prev.x, refined[i].y - prev.y) >= keepStep) {
+      out.push(refined[i]);
+    }
+  }
+  out.push({ ...refined[refined.length - 1], x: lastPt.x, y: lastPt.y });
+  out[0] = { ...out[0], x: firstPt.x, y: firstPt.y };
+
+  return out;
 }
 
 /**
@@ -269,7 +405,6 @@ function buildStraightLinePoints(
       { ...end, p: 0.5 },
     ];
   }
-  // Subdivide gently so pressure smoothly transitions along the straight line
   const steps = Math.max(2, Math.min(24, Math.ceil(d / 18)));
   const out: StrokePoint[] = [];
   for (let i = 0; i <= steps; i++) {
@@ -341,7 +476,7 @@ export class RealtimeStrokeStabilizer {
     const prevRaw = this.rawPoints[this.rawPoints.length - 1];
     const rawDist = Math.hypot(pt.x - prevRaw.x, pt.y - prevRaw.y);
 
-    // 0% — Raw handwriting: bypass ALL filtering and decimation (skip only identical 0-px duplicates)
+    // 0% — Raw handwriting: bypass ALL filtering and decimation
     if (this.smoothness === 0) {
       if (rawDist < 0.05) return this.renderPoints;
       this.rawPoints.push(pt);
@@ -349,19 +484,18 @@ export class RealtimeStrokeStabilizer {
       return this.renderPoints;
     }
 
-    // Always store raw point for non-destructive editing / raw handwriting restoration
     if (rawDist >= 0.05) {
       this.rawPoints.push(pt);
     }
 
-    // 100% — Straight-line mode: live responsive line from initial pointer position to current pointer position
+    // 100% — Straight-line mode: live responsive line from start to current pointer
     if (this.smoothness >= 100) {
       const start = this.rawPoints[0];
       this.renderPoints = buildStraightLinePoints(start, pt, this.pressureEnabled);
       return this.renderPoints;
     }
 
-    // 1% to 99% — Real-time adaptive One Euro + EMA filter
+    // 1% to 99% — Real-time adaptive One Euro + EMA stabilization
     const lastStream = this.streamPoints[this.streamPoints.length - 1];
     if (Math.hypot(pt.x - lastStream.x, pt.y - lastStream.y) < this.params.minDist) {
       return this.renderPoints;
@@ -373,47 +507,23 @@ export class RealtimeStrokeStabilizer {
     const euroX = this.xEuro.filter(pt.x, dtSec, this.params.minCutoff, this.params.beta);
     const euroY = this.yEuro.filter(pt.y, dtSec, this.params.minCutoff, this.params.beta);
 
-    // Gentle EMA stage blended on top of One Euro output
     this.emaX = this.emaX + (euroX - this.emaX) * this.params.emaWeight;
     this.emaY = this.emaY + (euroY - this.emaY) * this.params.emaWeight;
 
-    // Preserve sharp corners in real time: if instantaneous direction bends sharply,
-    // snap closer to the actual stylus coordinate to avoid sluggish corner lag.
-    let outX = this.emaX;
-    let outY = this.emaY;
-    if (this.streamPoints.length >= 2) {
-      const pPrev = this.streamPoints[this.streamPoints.length - 2];
-      const turn = turnAngleDeg(pPrev, lastStream, pt);
-      if (turn > 42) {
-        const snap = clamp((turn - 42) / 55, 0, 0.65);
-        outX = outX + (pt.x - outX) * snap;
-        outY = outY + (pt.y - outY) * snap;
-        this.emaX = outX;
-        this.emaY = outY;
-      }
-    }
-
-    const smoothP = this.pressureEnabled
-      ? this.pFilter.filter(pt.p, 0.55)
-      : 0.5;
+    const smoothP = this.pressureEnabled ? this.pFilter.filter(pt.p, 0.5) : 0.5;
 
     this.streamPoints.push({
-      x: outX,
-      y: outY,
+      x: this.emaX,
+      y: this.emaY,
       p: smoothP,
       tx: pt.tx,
       ty: pt.ty,
       t: pt.t,
     });
 
-    // Apply lightweight local smoothing to the live preview so straightening is visible while drawing
-    if (this.smoothness >= 20 && this.streamPoints.length >= 4) {
-      // During live drawing keep pass count modest for guaranteed 120fps responsiveness
-      const liveParams: StabilizerParams = {
-        ...this.params,
-        straightenPasses: Math.min(4, this.params.straightenPasses),
-      };
-      this.renderPoints = applyCornerPreservingPostPass(this.streamPoints, liveParams);
+    // Live spatial fairing on rawPoints so the live ink closely matches the silky finalized stroke
+    if (this.rawPoints.length >= 4) {
+      this.renderPoints = applySpatialCurveFairing(this.rawPoints, this.params, true);
     } else {
       this.renderPoints = this.streamPoints;
     }
@@ -422,8 +532,8 @@ export class RealtimeStrokeStabilizer {
   }
 
   /**
-   * Finalize stroke on pointer-up.
-   * Guarantees the final stroke endpoint ALWAYS reaches the exact actual pointer-up position.
+   * Finalize stroke on pointer-up using full-precision arc-length spatial Gaussian fairing
+   * directly on rawPoints so there is zero phase-lag drift and exact endpoint fidelity.
    */
   finalize(finalRaw?: StrokePoint): { points: StrokePoint[]; rawPoints: StrokePoint[] } {
     if (finalRaw) {
@@ -455,7 +565,7 @@ export class RealtimeStrokeStabilizer {
     const firstRaw = this.rawPoints[0];
     const lastRaw = this.rawPoints[this.rawPoints.length - 1];
 
-    // 100% — perfectly straight line from initial pointer position to final pointer position
+    // 100% — perfectly straight line
     if (this.smoothness >= 100) {
       const straight = buildStraightLinePoints(firstRaw, lastRaw, this.pressureEnabled);
       this.renderPoints = straight;
@@ -465,40 +575,8 @@ export class RealtimeStrokeStabilizer {
       };
     }
 
-    // 1% to 99% — catch up smoothly to exact final pointer-up endpoint, then run corner-preserving post-pass
-    const pts = this.streamPoints.map((p) => ({ ...p }));
-    const lastStream = pts[pts.length - 1];
-    const gapToEnd = Math.hypot(lastRaw.x - lastStream.x, lastRaw.y - lastStream.y);
-
-    if (gapToEnd > 0.25) {
-      if (gapToEnd > 6) {
-        // Insert one smooth bridge point so catch-up doesn't kink
-        pts.push({
-          x: lastStream.x + (lastRaw.x - lastStream.x) * 0.55,
-          y: lastStream.y + (lastRaw.y - lastStream.y) * 0.55,
-          p: this.pressureEnabled ? (lastStream.p + lastRaw.p) * 0.5 : 0.5,
-          tx: lastRaw.tx,
-          ty: lastRaw.ty,
-          t: Math.round((lastStream.t + lastRaw.t) * 0.5),
-        });
-      }
-      pts.push({ ...lastRaw });
-    } else if (pts.length > 0) {
-      // Snap final vertex directly to exact pointer-up coordinate
-      pts[pts.length - 1] = { ...pts[pts.length - 1], x: lastRaw.x, y: lastRaw.y };
-    }
-
-    const finalized = applyCornerPreservingPostPass(pts, this.params);
-    // Guarantee exact start & end coordinates
-    if (finalized.length > 0) {
-      finalized[0] = { ...finalized[0], x: firstRaw.x, y: firstRaw.y };
-      finalized[finalized.length - 1] = {
-        ...finalized[finalized.length - 1],
-        x: lastRaw.x,
-        y: lastRaw.y,
-      };
-    }
-
+    // 1% to 99% — Zero-phase-lag spatial Gaussian fairing + Chaikin polish directly on rawPoints
+    const finalized = applySpatialCurveFairing(this.rawPoints, this.params, false);
     this.renderPoints = finalized;
     return {
       points: finalized,

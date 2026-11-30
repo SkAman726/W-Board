@@ -80,6 +80,12 @@ export interface StrokeObject {
   groupId?: string;
 }
 
+export interface PolygonConfig {
+  sides: number; // 3..24
+  regular: boolean; // lock width === height for equal side lengths
+  angleDeg: number; // starting rotation angle in degrees (0..360)
+}
+
 export interface ShapeObject {
   id: string;
   shapeType: ShapeType;
@@ -88,7 +94,10 @@ export interface ShapeObject {
   width: number;
   height: number;
   rotation: number; // radians
+  flipX?: boolean;
+  flipY?: boolean;
   points?: Array<{ x: number; y: number }>; // for line, arrow, polygon
+  sides?: number; // number of sides for custom n-gon polygons (3..32)
   strokeColor: string;
   strokeWidth: number;
   fillColor: string; // 'transparent' or hex

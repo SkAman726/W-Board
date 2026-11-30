@@ -22,6 +22,7 @@ import {
 } from './engine/exportImport';
 import {
   extractObjectsByRefs,
+  flipSelectedObjects,
   getMaxZIndex,
   getPageContentBounds,
   getSelectionBounds,
@@ -35,6 +36,7 @@ import { SelectionBar } from './components/SelectionBar';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
 import { ShapeDebugPanel } from './components/ShapeDebugPanel';
 import { DrawingSettingsModal } from './components/DrawingSettingsModal';
+import { LoadingScreen } from './components/LoadingScreen';
 import {
   DEFAULT_SHAPE_RECOGNITION_CONFIG,
   type ShapeClassificationDebug,
@@ -56,6 +58,7 @@ import type {
   PageContentData,
   PageMeta,
   PenPreset,
+  PolygonConfig,
   Section,
   SelectedObjectRef,
   ShapeType,
@@ -104,6 +107,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<'home' | 'editor'>('home');
   const [pagesDrawerOpen, setPagesDrawerOpen] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(true);
+  const [minSplashDone, setMinSplashDone] = useState(false);
 
   // Notebook Hierarchy state
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -118,16 +122,44 @@ export default function App() {
   // Page contents cache & infinite viewport
   const [contentsCache, setContentsCache] = useState<Record<string, PageContentData>>({});
   const [viewport, setViewport] = useState<ViewportTransform>({ x: 0, y: 0, scale: 1 });
+  const [zoomLocked, setZoomLocked] = useState(false);
 
-  // Active Tool State (initialized from persistent default pen settings)
+  // Active Tool State (initialized from persistent default pen settings; each tool keeps its own width per workspace)
+  const buildDefaultToolWidths = useCallback(
+    (defaultPenSize: number, penPresets: PenPreset[]): Record<string, number> => ({
+      pen: defaultPenSize,
+      pencil: penPresets.find((p) => p.tool === 'pencil')?.size ?? 4,
+      fountain: penPresets.find((p) => p.tool === 'fountain')?.size ?? 5,
+      brush: penPresets.find((p) => p.tool === 'brush')?.size ?? 10,
+      highlighter: penPresets.find((p) => p.tool === 'highlighter')?.size ?? 22,
+      shape: defaultPenSize,
+    }),
+    []
+  );
+
   const [activeTool, setActiveTool] = useState<CanvasToolType>('pen');
+  const activeToolRef = useRef<CanvasToolType>('pen');
+  activeToolRef.current = activeTool;
+  const lastSizedToolRef = useRef<CanvasToolType>('pen');
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PREFERENCES.penPresets[0].id);
   const [color, setColor] = useState(() => prefs.drawing.defaultPenColor);
+  const [toolWidths, setToolWidths] = useState<Record<string, number>>(() =>
+    buildDefaultToolWidths(prefs.drawing.defaultPenSize, prefs.penPresets)
+  );
+  const toolWidthsRef = useRef<Record<string, number>>(toolWidths);
+  toolWidthsRef.current = toolWidths;
+  const workspaceToolWidthsRef = useRef<Record<string, Record<string, number>>>({});
   const [size, setSize] = useState(() => prefs.drawing.defaultPenSize);
   const [opacity, setOpacity] = useState(() => prefs.drawing.defaultPenOpacity);
+  const nonHighlighterOpacityRef = useRef(prefs.drawing.defaultPenOpacity);
   const [pencilTextured, setPencilTextured] = useState(true);
   const [eraserSize, setEraserSize] = useState(20);
   const [manualShapeType, setManualShapeType] = useState<ShapeType>('rectangle');
+  const [polygonConfig, setPolygonConfig] = useState<PolygonConfig>({
+    sides: 6,
+    regular: true,
+    angleDeg: 0,
+  });
 
   // Selection & Clipboard
   const [selectedRefs, setSelectedRefs] = useState<SelectedObjectRef[]>([]);
@@ -152,19 +184,13 @@ export default function App() {
   const [busyExport, setBusyExport] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Corner-Based Shape Recognition config, optional debug telemetry, and Accept/Reject prompt
+  // Corner-Based Shape Recognition config and optional debug telemetry
   const [shapeConfig, setShapeConfig] = useState<ShapeRecognitionConfig>(DEFAULT_SHAPE_RECOGNITION_CONFIG);
   const [shapeDebugMode, setShapeDebugMode] = useState(false);
   const [lastShapeDebug, setLastShapeDebug] = useState<ShapeClassificationDebug | null>(null);
-  const [pendingShapeBanner, setPendingShapeBanner] = useState<{
-    shapeId: string;
-    shapeType: ShapeType;
-    confidence: number;
-  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const shapeBannerTimerRef = useRef<number | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -211,7 +237,10 @@ export default function App() {
           const merged = mergePreferences(boot.settings);
           setPrefs(merged);
           setColor(merged.drawing.defaultPenColor);
-          setSize(merged.drawing.defaultPenSize);
+          const bootWidths = buildDefaultToolWidths(merged.drawing.defaultPenSize, merged.penPresets);
+          setToolWidths(bootWidths);
+          toolWidthsRef.current = bootWidths;
+          setSize(bootWidths[activeToolRef.current] ?? merged.drawing.defaultPenSize);
           setOpacity(merged.drawing.defaultPenOpacity);
         }
         didBootstrapSettingsRef.current = true;
@@ -282,6 +311,12 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+  }, [buildDefaultToolWidths]);
+
+  // Brief minimum splash visibility so the startup loading screen transitions smoothly
+  useEffect(() => {
+    const timer = window.setTimeout(() => setMinSplashDone(true), 850);
+    return () => clearTimeout(timer);
   }, []);
 
   const activePage: PageMeta | null = useMemo(
@@ -559,24 +594,74 @@ export default function App() {
     }));
   }, []);
 
+  // Restore or initialize per-tool pen widths when switching workspaces
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    const saved = workspaceToolWidthsRef.current[activeWorkspaceId];
+    if (saved) {
+      setToolWidths(saved);
+      toolWidthsRef.current = saved;
+      const targetTool =
+        activeToolRef.current in saved ? activeToolRef.current : lastSizedToolRef.current;
+      if (typeof saved[targetTool] === 'number') {
+        setSize(saved[targetTool]);
+      }
+    } else {
+      const snapshot = { ...toolWidthsRef.current };
+      workspaceToolWidthsRef.current[activeWorkspaceId] = snapshot;
+    }
+  }, [activeWorkspaceId]);
+
+  const handleChangeSize = useCallback(
+    (nextSize: number) => {
+      setSize(nextSize);
+      setActivePresetId(null);
+      const targetTool =
+        activeToolRef.current in toolWidthsRef.current
+          ? activeToolRef.current
+          : lastSizedToolRef.current;
+      lastSizedToolRef.current = targetTool;
+      setToolWidths((prev) => {
+        const updated = { ...prev, [targetTool]: nextSize };
+        toolWidthsRef.current = updated;
+        if (activeWorkspaceId) {
+          workspaceToolWidthsRef.current[activeWorkspaceId] = updated;
+        }
+        return updated;
+      });
+    },
+    [activeWorkspaceId]
+  );
+
+  const handleChangeOpacity = useCallback(
+    (nextOpacity: number) => {
+      setOpacity(nextOpacity);
+      setActivePresetId(null);
+      if (activeTool !== 'highlighter') {
+        nonHighlighterOpacityRef.current = nextOpacity;
+      }
+    },
+    [activeTool]
+  );
+
   const handleSelectTool = useCallback((tool: CanvasToolType) => {
     setActiveTool(tool);
+    setActivePresetId(null);
+    if (tool in toolWidthsRef.current) {
+      lastSizedToolRef.current = tool;
+      setSize(toolWidthsRef.current[tool]);
+    }
     if (tool === 'stroke-eraser' || tool === 'partial-eraser') {
       setPrefs((prev) =>
         prev.preferredEraserTool === tool ? prev : { ...prev, preferredEraserTool: tool }
       );
     } else if (tool === 'highlighter') {
-      setSize((s) => (s < 14 ? 22 : s));
-      setOpacity((o) => (o > 0.6 ? 0.36 : o));
-    } else if (tool === 'pen' || tool === 'fountain') {
-      setSize((s) => (s > 16 ? 4.5 : s));
-      setOpacity(1);
-    } else if (tool === 'pencil') {
-      setSize((s) => (s > 14 ? 4.5 : s));
-      setOpacity(0.85);
-    } else if (tool === 'brush') {
-      setSize((s) => (s < 6 ? 10 : s));
-      setOpacity(0.92);
+      setOpacity((o) => {
+        if (o > 0.6) nonHighlighterOpacityRef.current = o;
+        return o > 0.6 ? 0.36 : o;
+      });
+    } else if (tool === 'pen' || tool === 'fountain' || tool === 'pencil' || tool === 'brush' || tool === 'shape') {
+      setOpacity((o) => (o <= 0.6 ? nonHighlighterOpacityRef.current : o));
     }
   }, []);
 
@@ -584,8 +669,15 @@ export default function App() {
     setActiveTool(preset.tool);
     setActivePresetId(preset.id);
     setColor(preset.color);
-    setSize(preset.size);
+    // Preserve this tool's independent workspace width until the user explicitly changes it
+    if (preset.tool in toolWidthsRef.current) {
+      lastSizedToolRef.current = preset.tool;
+      setSize(toolWidthsRef.current[preset.tool]);
+    }
     setOpacity(preset.opacity);
+    if (preset.tool !== 'highlighter') {
+      nonHighlighterOpacityRef.current = preset.opacity;
+    }
     if (preset.textured !== undefined) setPencilTextured(preset.textured);
   }, []);
 
@@ -780,14 +872,25 @@ export default function App() {
   );
 
   // --- Zoom & Fit Helpers ---
-  const zoomBy = useCallback((factor: number) => {
-    setViewport((vp) => ({
-      ...vp,
-      scale: Math.max(0.15, Math.min(5, vp.scale * factor)),
-    }));
-  }, []);
+  const zoomBy = useCallback(
+    (factor: number) => {
+      if (zoomLocked) {
+        notify('Zoom is locked');
+        return;
+      }
+      setViewport((vp) => ({
+        ...vp,
+        scale: Math.max(0.15, Math.min(5, vp.scale * factor)),
+      }));
+    },
+    [zoomLocked, notify]
+  );
 
   const fitToContent = useCallback(() => {
+    if (zoomLocked) {
+      notify('Zoom is locked');
+      return;
+    }
     const availW = window.innerWidth - 80;
     const availH = window.innerHeight - 96;
     const bounds = getPageContentBounds(activeContent);
@@ -803,7 +906,7 @@ export default function App() {
       x: (window.innerWidth - bw * scale) / 2 - (bounds.minX - 60) * scale,
       y: (window.innerHeight - 40 - bh * scale) / 2 - (bounds.minY - 60) * scale,
     });
-  }, [activeContent]);
+  }, [activeContent, zoomLocked, notify]);
 
   const handleToggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -905,7 +1008,11 @@ export default function App() {
           zoomBy(0.85);
           break;
         case 'zoomReset':
-          setViewport((vp) => ({ ...vp, scale: 1 }));
+          if (zoomLocked) {
+            notify('Zoom is locked');
+          } else {
+            setViewport((vp) => ({ ...vp, scale: 1 }));
+          }
           break;
         case 'deleteSelected':
           deleteSelection();
@@ -955,6 +1062,7 @@ export default function App() {
     notify,
     handleSelectTool,
     zoomBy,
+    zoomLocked,
     viewport,
     insertImagesAt,
   ]);
@@ -1401,7 +1509,7 @@ export default function App() {
       const raw = await file.text();
       const archive = JSON.parse(raw) as NotebookBackupArchive;
       if (!archive?.notebook || !Array.isArray(archive.pages)) {
-        throw new Error('Invalid Skribble backup file.');
+        throw new Error('Invalid W Board backup file.');
       }
       const now = Date.now();
       const newNbId = makeId('nb');
@@ -1517,6 +1625,26 @@ export default function App() {
     return st && st.rawPoints && st.rawPoints.length > 1 && (st.smoothness ?? 0) > 0 ? st : null;
   }, [selectedRefs, activeContent.strokes]);
 
+  const selectionBounds = useMemo(() => {
+    if (selectedRefs.length === 0) return null;
+    return getSelectionBounds(activeContent, selectedRefs);
+  }, [activeContent, selectedRefs]);
+
+  const selectedOpacity = useMemo(() => {
+    if (selectedRefs.length === 0) return 1;
+    const first = selectedRefs[0];
+    if (first.kind === 'shape') {
+      return activeContent.shapes.find((s) => s.id === first.id)?.opacity ?? 1;
+    }
+    if (first.kind === 'stroke') {
+      return activeContent.strokes.find((s) => s.id === first.id)?.opacity ?? 1;
+    }
+    if (first.kind === 'image') {
+      return activeContent.images.find((im) => im.id === first.id)?.opacity ?? 1;
+    }
+    return 1;
+  }, [selectedRefs, activeContent]);
+
   const handleRestoreRawInk = useCallback(
     (strokeId: string) => {
       const target = activeContent.strokes.find((s) => s.id === strokeId);
@@ -1552,25 +1680,14 @@ export default function App() {
       };
       handleCommitContent(next, 'Restore Original Stroke');
       setSelectedRefs([]);
-      setPendingShapeBanner(null);
-      if (shapeBannerTimerRef.current) clearTimeout(shapeBannerTimerRef.current);
       notify('Restored original handwritten stroke');
     },
     [activeContent, handleCommitContent, notify]
   );
 
   const handleShapeConverted = useCallback(
-    (shape: PageContentData['shapes'][number], debug: ShapeClassificationDebug) => {
+    (_shape: PageContentData['shapes'][number], debug: ShapeClassificationDebug) => {
       setLastShapeDebug(debug);
-      setPendingShapeBanner({
-        shapeId: shape.id,
-        shapeType: shape.shapeType,
-        confidence: debug.confidence,
-      });
-      if (shapeBannerTimerRef.current) clearTimeout(shapeBannerTimerRef.current);
-      shapeBannerTimerRef.current = window.setTimeout(() => {
-        setPendingShapeBanner(null);
-      }, 6500);
     },
     []
   );
@@ -1582,14 +1699,13 @@ export default function App() {
 
   const nonDeletedPages = useMemo(() => pages.filter((p) => !p.deletedAt), [pages]);
 
+  const showSplash = isLoadingData || !minSplashDone;
+
   if (activeView === 'home') {
     return (
       <>
-        {isLoadingData ? (
-          <div className="h-screen w-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#18181A] text-xs text-slate-400">
-            Loading Skribble...
-          </div>
-        ) : (
+        <LoadingScreen visible={showSplash} />
+        {!isLoadingData && (
           <HomeScreen
             workspace={activeWorkspace}
             notebooks={notebooks}
@@ -1673,8 +1789,10 @@ export default function App() {
       <MinimalTopBar
         activePage={activePage}
         zoom={viewport.scale}
+        zoomLocked={zoomLocked}
         theme={prefs.theme}
         manualShapeType={manualShapeType}
+        polygonConfig={polygonConfig}
         isShapeToolActive={activeTool === 'shape'}
         onGoHome={handleGoHome}
         onTogglePagesDrawer={() => setPagesDrawerOpen((v) => !v)}
@@ -1687,10 +1805,28 @@ export default function App() {
         onUpdatePaper={handleUpdatePaper}
         onSelectManualShape={(shape) => {
           setManualShapeType(shape);
-          setActiveTool('shape');
+          handleSelectTool('shape');
+        }}
+        onUpdatePolygonConfig={(next) => {
+          setPolygonConfig(next);
+          setManualShapeType('polygon');
+          handleSelectTool('shape');
         }}
         onTriggerImageUpload={() => fileInputRef.current?.click()}
-        onZoomReset={() => setViewport((vp) => ({ ...vp, scale: 1 }))}
+        onZoomReset={() => {
+          if (zoomLocked) {
+            notify('Zoom is locked');
+            return;
+          }
+          setViewport((vp) => ({ ...vp, scale: 1 }));
+        }}
+        onToggleZoomLock={() => {
+          setZoomLocked((prev) => {
+            const next = !prev;
+            notify(next ? 'Page zoom locked' : 'Page zoom unlocked');
+            return next;
+          });
+        }}
         onFitToContent={fitToContent}
         onOpenSearch={() => setOpenModal('search')}
         onOpenExport={() => setOpenModal('export')}
@@ -1712,7 +1848,7 @@ export default function App() {
       <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden">
         {isLoadingData ? (
           <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-            Loading Skribble...
+            Loading W Board...
           </div>
         ) : !activePage ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
@@ -1733,6 +1869,7 @@ export default function App() {
               page={activePage}
               content={activeContent}
               viewport={viewport}
+              zoomLocked={zoomLocked}
               onViewportChange={setViewport}
               activeTool={activeTool}
               color={color}
@@ -1747,6 +1884,7 @@ export default function App() {
               preferredEraserTool={prefs.preferredEraserTool}
               laserDurationMs={prefs.laserDurationMs}
               manualShapeType={manualShapeType}
+              polygonConfig={polygonConfig}
               shapeFillColor="transparent"
               theme={prefs.theme}
               selectedRefs={selectedRefs}
@@ -1762,9 +1900,12 @@ export default function App() {
               onShapeConverted={handleShapeConverted}
             />
 
-            {/* Contextual Selection Bar (only visible while objects are selected) */}
+            {/* Contextual Floating Selection Bar anchored right on top of the selected shape/objects */}
             <SelectionBar
               selectedRefs={selectedRefs}
+              selectionBounds={selectionBounds}
+              viewport={viewport}
+              selectedOpacity={selectedOpacity}
               selectedImage={selectedImage}
               selectedConvertedShape={selectedConvertedShape}
               onRestoreOriginalStroke={handleRestoreOriginalStroke}
@@ -1805,6 +1946,23 @@ export default function App() {
                 };
                 handleCommitContent(next, 'Fill Shape');
               }}
+              onChangeOpacity={(nextOpacity) => {
+                const clamped = Math.max(0.1, Math.min(1, nextOpacity));
+                const idSet = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+                const next: PageContentData = {
+                  ...activeContent,
+                  strokes: activeContent.strokes.map((s) =>
+                    idSet.has(`stroke:${s.id}`) ? { ...s, opacity: clamped } : s
+                  ),
+                  shapes: activeContent.shapes.map((s) =>
+                    idSet.has(`shape:${s.id}`) ? { ...s, opacity: clamped } : s
+                  ),
+                  images: activeContent.images.map((im) =>
+                    idSet.has(`image:${im.id}`) ? { ...im, opacity: clamped } : im
+                  ),
+                };
+                handleCommitContent(next, 'Change Opacity');
+              }}
               onDuplicate={duplicateSelection}
               onRotate={(deg) => {
                 const b = getSelectionBounds(activeContent, selectedRefs);
@@ -1817,6 +1975,10 @@ export default function App() {
                   (deg * Math.PI) / 180
                 );
                 handleCommitContent(next, 'Rotate Selection');
+              }}
+              onFlip={(axis) => {
+                const next = flipSelectedObjects(activeContent, selectedRefs, axis);
+                handleCommitContent(next, axis === 'horizontal' ? 'Flip Horizontal' : 'Flip Vertical');
               }}
               onGroup={groupSelection}
               onUngroup={ungroupSelection}
@@ -1838,6 +2000,7 @@ export default function App() {
               penPresets={prefs.penPresets}
               color={color}
               size={size}
+              toolWidths={toolWidths}
               opacity={opacity}
               smoothness={prefs.drawing.smoothness}
               pencilTextured={pencilTextured}
@@ -1851,14 +2014,8 @@ export default function App() {
               onSelectTool={handleSelectTool}
               onSelectPreset={handleSelectPreset}
               onChangeColor={handleChangeColor}
-              onChangeSize={(v) => {
-                setSize(v);
-                setActivePresetId(null);
-              }}
-              onChangeOpacity={(v) => {
-                setOpacity(v);
-                setActivePresetId(null);
-              }}
+              onChangeSize={handleChangeSize}
+              onChangeOpacity={handleChangeOpacity}
               onChangeSmoothness={(v) => {
                 setPrefs((prev) => ({
                   ...prev,
@@ -1912,36 +2069,6 @@ export default function App() {
               onUndo={handleUndo}
               onRedo={handleRedo}
             />
-            {/* Non-blocking Accept / Keep Original conversion prompt */}
-            {pendingShapeBanner && (
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-[#141820]/95 backdrop-blur-md text-slate-800 dark:text-slate-100 text-xs border border-slate-200 dark:border-[#2C3545] shadow-2xl select-none">
-                <span className="font-medium capitalize">
-                  Converted to {pendingShapeBanner.shapeType}
-                </span>
-                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                  {Math.round(pendingShapeBanner.confidence * 100)}%
-                </span>
-                <span className="w-px h-3.5 bg-slate-200 dark:bg-[#2C3545]" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingShapeBanner(null);
-                    if (shapeBannerTimerRef.current) clearTimeout(shapeBannerTimerRef.current);
-                  }}
-                  className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium transition-colors"
-                >
-                  Accept
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRestoreOriginalStroke(pendingShapeBanner.shapeId)}
-                  className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#232B3A] hover:bg-amber-500/20 text-slate-700 dark:text-amber-200 text-[11px] font-medium transition-colors"
-                >
-                  Keep Original
-                </button>
-              </div>
-            )}
-
             {/* Optional Developer Shape Recognition Debug Panel */}
             {shapeDebugMode && (
               <ShapeDebugPanel
@@ -1955,8 +2082,8 @@ export default function App() {
           </>
         )}
 
-        {/* Quiet transient feedback toast (hidden while conversion banner is shown to avoid overlap) */}
-        {toast && !pendingShapeBanner && (
+        {/* Quiet transient feedback toast */}
+        {toast && (
           <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-lg bg-slate-900/90 dark:bg-[#141820]/95 text-white text-xs font-medium border border-white/10 shadow-xl">
             {toast}
           </div>
@@ -2179,7 +2306,16 @@ export default function App() {
           onChange={handleUpdateDrawingSettings}
           onRestoreDefaults={() => {
             setColor(DEFAULT_DRAWING_SETTINGS.defaultPenColor);
-            setSize(DEFAULT_DRAWING_SETTINGS.defaultPenSize);
+            const resetWidths = buildDefaultToolWidths(
+              DEFAULT_DRAWING_SETTINGS.defaultPenSize,
+              prefs.penPresets
+            );
+            setToolWidths(resetWidths);
+            toolWidthsRef.current = resetWidths;
+            if (activeWorkspaceId) {
+              workspaceToolWidthsRef.current[activeWorkspaceId] = resetWidths;
+            }
+            setSize(resetWidths[activeToolRef.current] ?? DEFAULT_DRAWING_SETTINGS.defaultPenSize);
             setOpacity(DEFAULT_DRAWING_SETTINGS.defaultPenOpacity);
             notify('Restored default drawing settings');
           }}

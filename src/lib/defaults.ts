@@ -245,7 +245,7 @@ export function createStarterData(ownerId: string): {
       id: nbId,
       workspaceId: wsId,
       ownerId,
-      name: 'Skribble Notes',
+      name: 'W Board Notes',
       color: '#3B82F6',
       icon: '📓',
       order: 0,

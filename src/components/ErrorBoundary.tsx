@@ -19,7 +19,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error) {
-    console.error('Skribble ErrorBoundary caught:', error);
+    console.error('W Board ErrorBoundary caught:', error);
   }
 
   render() {
@@ -27,7 +27,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       return (
         <div className="h-screen w-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#0B0D12] text-[#0F172A] dark:text-[#F1F5F9] p-6">
           <div className="max-w-md w-full bg-white dark:bg-[#12151E] border border-slate-200 dark:border-[#252B3B] rounded-xl p-6 space-y-4">
-            <h2 className="font-display text-lg font-bold">Something interrupted Skribble</h2>
+            <h2 className="font-display text-lg font-bold">Something interrupted W Board</h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 break-words">
               {this.state.errorMessage}
             </p>

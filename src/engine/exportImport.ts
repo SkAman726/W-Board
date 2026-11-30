@@ -194,7 +194,7 @@ export function exportNotebookBackup(
   };
   const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
-  triggerDownload(url, `${sanitizeFileName(notebook.name)}.skribble.json`);
+  triggerDownload(url, `${sanitizeFileName(notebook.name)}.wboard.json`);
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
@@ -277,7 +277,7 @@ export async function importPdfPagesAsImages(
 }
 
 function sanitizeFileName(name: string): string {
-  return (name || 'skribble-note').replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'skribble-note';
+  return (name || 'w-board-note').replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'w-board-note';
 }
 
 function triggerDownload(url: string, filename: string) {

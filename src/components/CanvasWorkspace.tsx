@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CanvasToolType,
   LaserTrail,
   PageContentData,
   PageMeta,
+  PolygonConfig,
   PressureCurvePreset,
   RenderingMode,
   SelectedObjectRef,
@@ -38,6 +39,7 @@ import {
   scaleSelectedObjects,
   selectObjectsInPolygon,
   SpatialGridIndex,
+  splitShapeByEraser,
   splitStrokeByEraser,
   strokeIntersectsCircle,
   translateSelectedObjects,
@@ -50,6 +52,7 @@ interface CanvasWorkspaceProps {
   page: PageMeta;
   content: PageContentData;
   viewport: ViewportTransform;
+  zoomLocked: boolean;
   onViewportChange: (next: ViewportTransform) => void;
   activeTool: CanvasToolType;
   color: string;
@@ -64,6 +67,7 @@ interface CanvasWorkspaceProps {
   preferredEraserTool: 'stroke-eraser' | 'partial-eraser';
   laserDurationMs: number;
   manualShapeType: ShapeType;
+  polygonConfig: PolygonConfig;
   shapeFillColor: string;
   theme: ThemeMode;
   selectedRefs: SelectedObjectRef[];
@@ -93,10 +97,11 @@ interface NavigatorInkLike {
   requestPresenter?: (param?: { presentationArea?: Element | null }) => Promise<DelegatedInkTrailPresenterLike>;
 }
 
-export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
+export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   page,
   content,
   viewport,
+  zoomLocked,
   onViewportChange,
   activeTool,
   color,
@@ -111,6 +116,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   preferredEraserTool,
   laserDurationMs,
   manualShapeType,
+  polygonConfig,
   shapeFillColor,
   theme,
   selectedRefs,
@@ -137,16 +143,66 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 800 });
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const editingTextIdRef = useRef<string | null>(null);
+  editingTextIdRef.current = editingTextId;
   const [spacePressed, setSpacePressed] = useState(false);
   const [hoveredHandle, setHoveredHandle] = useState<HandleType | null>(null);
   const hoveredHandleRef = useRef<HandleType | null>(null);
 
-  // Refs for zero-React-re-render active drawing at 60–120fps
+  const stopEditingTextBox = useCallback(() => {
+    const prevId = editingTextIdRef.current;
+    editingTextIdRef.current = null;
+    setEditingTextId(null);
+    if (!prevId) return;
+    const box = contentRef.current.textBoxes.find((tb) => tb.id === prevId);
+    if (box && !box.plainText.trim()) {
+      const cleaned: PageContentData = {
+        ...contentRef.current,
+        textBoxes: contentRef.current.textBoxes.filter((tb) => tb.id !== prevId),
+      };
+      contentRef.current = cleaned;
+      onCommitContent(cleaned, 'Remove Empty Text Box');
+      onSelectionChange([]);
+    }
+  }, [onCommitContent, onSelectionChange]);
+
+  // Refs for zero-React-re-render active drawing & 60–120fps smooth viewport scrolling
   const spatialIndexRef = useRef(new SpatialGridIndex());
   const contentRef = useRef(content);
   contentRef.current = content;
-  const viewportRef = useRef(viewport);
-  viewportRef.current = viewport;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const renderingModeRef = useRef(renderingMode);
+  renderingModeRef.current = renderingMode;
+  const zoomLockedRef = useRef(zoomLocked);
+  zoomLockedRef.current = zoomLocked;
+  const onViewportChangeRef = useRef(onViewportChange);
+  onViewportChangeRef.current = onViewportChange;
+
+  const viewportRef = useRef<ViewportTransform>(viewport);
+  const targetViewportRef = useRef<ViewportTransform>(viewport);
+  const lastPropViewportRef = useRef<ViewportTransform>(viewport);
+  const emittedViewportsRef = useRef<WeakSet<ViewportTransform>>(new WeakSet());
+  const viewportRafRef = useRef<number>(0);
+  const lastViewportFrameTimeRef = useRef<number>(0);
+  const lastViewportSyncTimeRef = useRef<number>(0);
+  const panRafRef = useRef<number>(0);
+
+  // Sync external viewport changes (Zoom buttons, Fit, Reset, Page switch) without interrupting active wheel inertia
+  if (viewport !== lastPropViewportRef.current) {
+    lastPropViewportRef.current = viewport;
+    if (!emittedViewportsRef.current.has(viewport)) {
+      viewportRef.current = viewport;
+      targetViewportRef.current = viewport;
+      if (viewportRafRef.current !== 0) {
+        cancelAnimationFrame(viewportRafRef.current);
+        viewportRafRef.current = 0;
+      }
+    }
+  }
+
   const selectedRefsRef = useRef(selectedRefs);
   selectedRefsRef.current = selectedRefs;
   const toolStyleRef = useRef({
@@ -202,6 +258,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const cursorWorldRef = useRef<{ x: number; y: number } | null>(null);
   const lastPenTimeRef = useRef<number>(0);
   const inkPresenterRef = useRef<DelegatedInkTrailPresenterLike | null>(null);
+  const bgCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const committedCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const activeCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const activeRafIdRef = useRef<number>(0);
 
@@ -271,41 +329,57 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     spatialIndexRef.current.rebuildFromPage(content);
   }, [content]);
 
-  // Layer 1: Paper & Grid Background
+  // Layer 1: Paper & Grid Background (reuses GPU backing buffer across scroll/pan frames)
   const redrawBackground = useCallback(() => {
     const canvas = bgCanvasRef.current;
     if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(canvasSize.width * dpr);
-    canvas.height = Math.round(canvasSize.height * dpr);
-    const ctx = canvas.getContext('2d')!;
+    const { width, height } = canvasSizeRef.current;
+    const dpr = Math.min(2.5, Math.max(window.devicePixelRatio || 1, 2));
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    if (!bgCtxRef.current || bgCtxRef.current.canvas !== canvas) {
+      bgCtxRef.current = canvas.getContext('2d', { alpha: false });
+    }
+    const ctx = bgCtxRef.current;
+    if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawPaperBackground(ctx, page, viewport, canvasSize.width, canvasSize.height, theme);
-  }, [canvasSize, page, viewport, theme]);
+    drawPaperBackground(ctx, pageRef.current, viewportRef.current, width, height, themeRef.current);
+  }, []);
 
   useEffect(() => {
     redrawBackground();
-  }, [redrawBackground]);
+  }, [redrawBackground, canvasSize, page, theme]);
 
   // Layer 2: Committed Objects (Images + Highlighters + Strokes + Shapes)
   const redrawCommitted = useCallback(() => {
     const canvas = committedCanvasRef.current;
     if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    const targetW = Math.round(canvasSize.width * dpr);
-    const targetH = Math.round(canvasSize.height * dpr);
+    const { width, height } = canvasSizeRef.current;
+    const mode = renderingModeRef.current;
+    const dpr = Math.min(2.5, Math.max(window.devicePixelRatio || 1, 2));
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
     }
-    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!committedCtxRef.current || committedCtxRef.current.canvas !== canvas) {
+      committedCtxRef.current = canvas.getContext('2d', { alpha: true });
+    }
+    const ctx = committedCtxRef.current;
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     // Reuse OffscreenCanvas (hardware-friendly) or HTMLCanvasElement buffer across redraws
-    if (!highlighterBufferRef.current || highlighterBufferModeRef.current !== renderingMode) {
-      highlighterBufferRef.current = createReusableBuffer(targetW, targetH, renderingMode);
-      highlighterBufferModeRef.current = renderingMode;
+    if (!highlighterBufferRef.current || highlighterBufferModeRef.current !== mode) {
+      highlighterBufferRef.current = createReusableBuffer(targetW, targetH, mode);
+      highlighterBufferModeRef.current = mode;
     }
     const hiBuf = highlighterBufferRef.current;
     if (!hiBuf) return;
@@ -321,17 +395,17 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       hiCtx,
       contentRef.current,
       viewportRef.current,
-      canvasSize.width,
-      canvasSize.height,
+      width,
+      height,
       () => {
         redrawCommitted();
       }
     );
-  }, [canvasSize, renderingMode]);
+  }, []);
 
   useEffect(() => {
     redrawCommitted();
-  }, [redrawCommitted, content, viewport]);
+  }, [redrawCommitted, canvasSize, renderingMode, content]);
 
   // Initialize Windows Ink W3C Delegated Ink Trail presenter when supported (Edge / Chrome on Windows)
   useEffect(() => {
@@ -362,7 +436,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     if (!canvas) return;
 
     const { width, height } = canvasSizeRef.current;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(2.5, Math.max(window.devicePixelRatio || 1, 2));
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -371,12 +445,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     }
     if (!activeCtxRef.current || activeCtxRef.current.canvas !== canvas) {
       activeCtxRef.current =
-        canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+        canvas.getContext('2d', { alpha: true }) || canvas.getContext('2d');
     }
     const ctx = activeCtxRef.current;
     if (!ctx) return;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.clearRect(0, 0, width, height);
 
     const vp = viewportRef.current;
@@ -592,6 +668,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           ? curTool
           : null;
 
+      const isActivelyWriting =
+        activeStrokeRef.current !== null || activeLaserRef.current !== null;
+
       if (activeEraseCursorMode) {
         ctx.save();
         ctx.beginPath();
@@ -603,7 +682,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         ctx.fill();
         ctx.stroke();
         ctx.restore();
-      } else if (curTool === 'highlighter') {
+      } else if (!isActivelyWriting && curTool === 'highlighter') {
         const rectH = Math.max(8 / vp.scale, toolSize);
         const rectW = Math.max(4 / vp.scale, toolSize * 0.32);
         const borderColor = isLightColor(toolColor)
@@ -622,11 +701,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         ctx.stroke();
         ctx.restore();
       } else if (
-        curTool === 'pen' ||
-        curTool === 'pencil' ||
-        curTool === 'fountain' ||
-        curTool === 'brush' ||
-        curTool === 'laser'
+        !isActivelyWriting &&
+        (curTool === 'pen' ||
+          curTool === 'pencil' ||
+          curTool === 'fountain' ||
+          curTool === 'brush' ||
+          curTool === 'laser')
       ) {
         const dotRadius = Math.max(2 / vp.scale, toolSize * 0.5 + 0.8 / vp.scale);
         const screenDiameter = dotRadius * 2 * vp.scale;
@@ -669,7 +749,6 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   }, [
     scheduleActiveRender,
     canvasSize,
-    viewport,
     content,
     selectedRefs,
     activeTool,
@@ -683,12 +762,153 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     debugOverlayData,
   ]);
 
-  // Cancel any pending rAF on unmount
+  // Repaint all 3 layers on external viewport updates (Zoom Reset, Fit to Content, TopBar zoom buttons, Page switch)
+  useEffect(() => {
+    if (emittedViewportsRef.current.has(viewport)) return;
+    redrawBackground();
+    redrawCommitted();
+    scheduleActiveRender();
+  }, [viewport, redrawBackground, redrawCommitted, scheduleActiveRender]);
+
+  // Throttled viewport sync to React (keeps zoom %, TextBoxOverlay, and SelectionBar aligned without 120Hz React thrashing)
+  const emitViewportSync = useCallback((vp: ViewportTransform, force: boolean) => {
+    const now = performance.now();
+    const hasDomOverlays =
+      contentRef.current.textBoxes.length > 0 || selectedRefsRef.current.length > 0;
+    const minInterval = hasDomOverlays ? 32 : 85;
+    if (!force && now - lastViewportSyncTimeRef.current < minInterval) return;
+    lastViewportSyncTimeRef.current = now;
+    const snapshot: ViewportTransform = { x: vp.x, y: vp.y, scale: vp.scale };
+    emittedViewportsRef.current.add(snapshot);
+    onViewportChangeRef.current(snapshot);
+  }, []);
+
+  // Paint all 3 canvas layers synchronously in the same rAF frame (zero shear between paper, ink, and handles)
+  const paintViewportFrame = useCallback(() => {
+    redrawBackground();
+    redrawCommitted();
+    renderActiveFrame();
+  }, [redrawBackground, redrawCommitted, renderActiveFrame]);
+
+  // 60–120fps exponentially damped smooth scroll & zoom animation loop
+  const stepViewportAnimation = useCallback(
+    (now: number) => {
+      viewportRafRef.current = 0;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastViewportFrameTimeRef.current) / 1000));
+      lastViewportFrameTimeRef.current = now;
+
+      const cur = viewportRef.current;
+      const tgt = targetViewportRef.current;
+      const dx = tgt.x - cur.x;
+      const dy = tgt.y - cur.y;
+      const ds = tgt.scale - cur.scale;
+
+      if (Math.abs(dx) < 0.15 && Math.abs(dy) < 0.15 && Math.abs(ds) < 0.0005) {
+        viewportRef.current = { x: tgt.x, y: tgt.y, scale: tgt.scale };
+        paintViewportFrame();
+        emitViewportSync(viewportRef.current, true);
+        return;
+      }
+
+      const ease = 1 - Math.exp(-dt * 18);
+      viewportRef.current = {
+        x: cur.x + dx * ease,
+        y: cur.y + dy * ease,
+        scale: cur.scale + ds * ease,
+      };
+      paintViewportFrame();
+      emitViewportSync(viewportRef.current, false);
+      viewportRafRef.current = requestAnimationFrame(stepViewportAnimation);
+    },
+    [paintViewportFrame, emitViewportSync]
+  );
+
+  const scheduleViewportAnimation = useCallback(() => {
+    if (viewportRafRef.current === 0) {
+      lastViewportFrameTimeRef.current = performance.now();
+      viewportRafRef.current = requestAnimationFrame(stepViewportAnimation);
+    }
+  }, [stepViewportAnimation]);
+
+  const schedulePanRedraw = useCallback(() => {
+    if (panRafRef.current !== 0) return;
+    panRafRef.current = requestAnimationFrame(() => {
+      panRafRef.current = 0;
+      paintViewportFrame();
+      emitViewportSync(viewportRef.current, false);
+    });
+  }, [paintViewportFrame, emitViewportSync]);
+
+  // Native non-passive wheel listener for buttery inertial canvas scrolling & cursor-centered smooth zoom
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+
+      // Normalize delta units across trackpads, mice, and browsers
+      let rawDx = e.deltaX;
+      let rawDy = e.deltaY;
+      if (e.deltaMode === 1) {
+        rawDx *= 36;
+        rawDy *= 36;
+      } else if (e.deltaMode === 2) {
+        rawDx *= canvasSizeRef.current.width * 0.85;
+        rawDy *= canvasSizeRef.current.height * 0.85;
+      }
+
+      if (e.ctrlKey || e.metaKey) {
+        if (zoomLockedRef.current) return;
+        const rect = el.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const t = targetViewportRef.current;
+        const clampedDelta = Math.max(-180, Math.min(180, rawDy));
+        const factor = Math.exp(-clampedDelta * 0.0022);
+        const nextScale = Math.max(0.15, Math.min(5, t.scale * factor));
+        const worldX = (mx - t.x) / t.scale;
+        const worldY = (my - t.y) / t.scale;
+        targetViewportRef.current = {
+          scale: nextScale,
+          x: mx - worldX * nextScale,
+          y: my - worldY * nextScale,
+        };
+      } else {
+        // Shift + vertical mouse wheel pans horizontally
+        const dx = e.shiftKey && rawDx === 0 ? rawDy : rawDx;
+        const dy = e.shiftKey && rawDx === 0 ? 0 : rawDy;
+        const t = targetViewportRef.current;
+        targetViewportRef.current = {
+          ...t,
+          x: t.x - dx,
+          y: t.y - dy,
+        };
+      }
+
+      scheduleViewportAnimation();
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [scheduleViewportAnimation]);
+
+  // Cancel any pending rAF loops on unmount
   useEffect(() => {
     return () => {
       if (activeRafIdRef.current !== 0) {
         cancelAnimationFrame(activeRafIdRef.current);
         activeRafIdRef.current = 0;
+      }
+      if (viewportRafRef.current !== 0) {
+        cancelAnimationFrame(viewportRafRef.current);
+        viewportRafRef.current = 0;
+      }
+      if (panRafRef.current !== 0) {
+        cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = 0;
       }
     };
   }, []);
@@ -772,18 +992,37 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         nextShapes = curr.shapes.filter((sh) => !removedShapeIds.has(sh.id));
       }
     } else {
-      // Partial / Normal Eraser: geometrically splits strokes around eraser radius
-      const rebuilt: StrokeObject[] = [];
+      // Partial / Normal Eraser: geometrically splits strokes AND recognized shapes around eraser radius
+      const rebuiltStrokes: StrokeObject[] = [];
       for (const s of curr.strokes) {
         if (hits.has(`stroke:${s.id}`)) {
           const res = splitStrokeByEraser(s, worldX, worldY, eraserSize);
           if (res.modified) changed = true;
-          rebuilt.push(...res.replacements);
+          rebuiltStrokes.push(...res.replacements);
         } else {
-          rebuilt.push(s);
+          rebuiltStrokes.push(s);
         }
       }
-      if (changed) nextStrokes = rebuilt;
+
+      const rebuiltShapes: ShapeObject[] = [];
+      for (const sh of curr.shapes) {
+        if (hits.has(`shape:${sh.id}`)) {
+          const res = splitShapeByEraser(sh, worldX, worldY, eraserSize);
+          if (res.modified) {
+            changed = true;
+            rebuiltStrokes.push(...res.replacements);
+          } else {
+            rebuiltShapes.push(sh);
+          }
+        } else {
+          rebuiltShapes.push(sh);
+        }
+      }
+
+      if (changed) {
+        nextStrokes = rebuiltStrokes;
+        nextShapes = rebuiltShapes;
+      }
     }
 
     if (changed) {
@@ -825,6 +1064,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
     // Middle mouse button or Spacebar or Pan tool -> Pan viewport
     if (e.button === 1 || spacePressed || activeTool === 'pan') {
+      if (viewportRafRef.current !== 0) {
+        cancelAnimationFrame(viewportRafRef.current);
+        viewportRafRef.current = 0;
+      }
+      targetViewportRef.current = { ...viewportRef.current };
       panStateRef.current = {
         startX: e.clientX,
         startY: e.clientY,
@@ -843,13 +1087,20 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       : activeTool;
 
     if (editingTextId) {
-      setEditingTextId(null);
+      stopEditingTextBox();
+      // If user was actively editing a text box with the Text tool and clicked empty canvas,
+      // finish editing cleanly rather than spawning an accidental extra box on exit.
+      if (effectiveTool === 'text') {
+        return;
+      }
     }
 
-    // Allow grabbing visible resize/rotate handles immediately regardless of active tool
+    // Allow grabbing visible resize/rotate handles (and moving a newly selected shape) immediately regardless of active tool
     if (selectedRefsRef.current.length > 0 && effectiveTool !== 'select' && effectiveTool !== 'lasso') {
+      const isSelectedShape =
+        selectedRefsRef.current.length === 1 && selectedRefsRef.current[0].kind === 'shape';
       const directHandle = hitTestSelectionHandle(world.x, world.y);
-      if (directHandle && directHandle !== 'move') {
+      if (directHandle && (directHandle !== 'move' || isSelectedShape)) {
         const bounds = getSelectionBounds(contentRef.current, selectedRefsRef.current)!;
         const cx = (bounds.minX + bounds.maxX) / 2;
         const cy = (bounds.minY + bounds.maxY) / 2;
@@ -863,21 +1114,35 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         };
         return;
       }
+
+      // Clicking outside a selected shape dismisses its handles & top toolbar immediately
+      if (isSelectedShape) {
+        onSelectionChange([]);
+        hoveredHandleRef.current = null;
+        setHoveredHandle(null);
+        // On shape tool, consume the dismissal click so clicking outside simply exits shape edit mode
+        // (re-editing the shape later requires switching to the Selection tool).
+        if (effectiveTool === 'shape') {
+          return;
+        }
+      }
     }
 
-    // Text Tool: click anywhere to insert editable rich text box
+    // Text Tool: single click anywhere to insert and immediately focus an editable text box
     if (effectiveTool === 'text') {
+      // Prevent browser default focus shift onto <canvas> so the new contentEditable stays focused immediately
+      e.preventDefault();
       const newBox: TextBoxObject = {
         id: `text-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         x: world.x,
         y: world.y,
         width: 240,
-        height: 48,
+        height: 44,
         rotation: 0,
         htmlContent: '',
         plainText: '',
         fontFamily: '"DM Sans", sans-serif',
-        fontSize: 16,
+        fontSize: 18,
         color: color,
         backgroundColor: 'transparent',
         align: 'left',
@@ -887,6 +1152,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         ...contentRef.current,
         textBoxes: [...contentRef.current.textBoxes, newBox],
       };
+      contentRef.current = next;
       onCommitContent(next, 'Add Text Box');
       onSelectionChange([{ kind: 'text', id: newBox.id }]);
       setEditingTextId(newBox.id);
@@ -963,7 +1229,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         y: world.y,
         width: 2,
         height: 2,
-        rotation: 0,
+        rotation: manualShapeType === 'polygon' ? (polygonConfig.angleDeg * Math.PI) / 180 : 0,
+        sides: manualShapeType === 'polygon' ? Math.max(3, Math.min(24, polygonConfig.sides)) : undefined,
         points:
           manualShapeType === 'line' || manualShapeType === 'arrow'
             ? [
@@ -1070,9 +1337,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       lassoPointsRef.current.length === 0
     ) {
       const rawHover = hitTestSelectionHandle(world.x, world.y);
+      const isSelectedShape =
+        selectedRefsRef.current.length === 1 && selectedRefsRef.current[0].kind === 'shape';
       const validHover =
         rawHover &&
-        (rawHover !== 'move' || activeTool === 'select' || activeTool === 'lasso')
+        (rawHover !== 'move' ||
+          activeTool === 'select' ||
+          activeTool === 'lasso' ||
+          isSelectedShape)
           ? rawHover
           : null;
       if (validHover !== hoveredHandleRef.current) {
@@ -1081,15 +1353,18 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       }
     }
 
-    // 1. Panning
+    // 1. Panning (direct rAF repaint + throttled React sync for zero-jank dragging)
     if (panStateRef.current) {
       const dx = e.clientX - panStateRef.current.startX;
       const dy = e.clientY - panStateRef.current.startY;
-      onViewportChange({
+      const nextVp: ViewportTransform = {
         ...viewportRef.current,
         x: panStateRef.current.origX + dx,
         y: panStateRef.current.origY + dy,
-      });
+      };
+      viewportRef.current = nextVp;
+      targetViewportRef.current = nextVp;
+      schedulePanRedraw();
       return;
     }
 
@@ -1209,7 +1484,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       const ms = manualShapeRef.current;
       let dx = world.x - ms.startX;
       let dy = world.y - ms.startY;
-      if (e.shiftKey || ms.shape.shapeType === 'square' || ms.shape.shapeType === 'circle') {
+      if (
+        e.shiftKey ||
+        ms.shape.shapeType === 'square' ||
+        ms.shape.shapeType === 'circle' ||
+        (ms.shape.shapeType === 'polygon' && polygonConfig.regular)
+      ) {
         const side = Math.max(Math.abs(dx), Math.abs(dy));
         dx = side * Math.sign(dx || 1);
         dy = side * Math.sign(dy || 1);
@@ -1361,7 +1641,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
     if (panStateRef.current) {
       panStateRef.current = null;
-      scheduleActiveRender();
+      if (panRafRef.current !== 0) {
+        cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = 0;
+      }
+      paintViewportFrame();
+      emitViewportSync(viewportRef.current, true);
       return;
     }
 
@@ -1422,7 +1707,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           ...contentRef.current,
           shapes: [...contentRef.current.shapes, sh],
         };
+        contentRef.current = next;
         onCommitContent(next, `Draw ${sh.shapeType}`);
+        onSelectionChange([{ kind: 'shape', id: sh.id }]);
       }
       scheduleActiveRender();
       return;
@@ -1481,11 +1768,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           ...contentRef.current,
           shapes: [...contentRef.current.shapes, snapped],
         };
+        contentRef.current = withSnappedShape;
         onCommitContent(withSnappedShape, `Snap to ${snapped.shapeType}`, withRawStroke);
+        onSelectionChange([{ kind: 'shape', id: snapped.id }]);
         if (snappedDebug) {
           onShapeConvertedRef.current?.(snapped, snappedDebug);
-        } else {
-          onNotify(`Snapped to ${snapped.shapeType} (Ctrl+Z restores handwriting)`);
         }
       } else {
         const next: PageContentData = {
@@ -1509,33 +1796,6 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     }
   };
 
-  // Smooth wheel pan & Ctrl/Pinch zoom centered on cursor
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const vp = viewportRef.current;
-    if (e.ctrlKey || e.metaKey) {
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      const factor = Math.exp(-e.deltaY * 0.0025);
-      const nextScale = Math.max(0.15, Math.min(5, vp.scale * factor));
-      const worldX = (mx - vp.x) / vp.scale;
-      const worldY = (my - vp.y) / vp.scale;
-      onViewportChange({
-        scale: nextScale,
-        x: mx - worldX * nextScale,
-        y: my - worldY * nextScale,
-      });
-    } else {
-      onViewportChange({
-        ...vp,
-        x: vp.x - e.deltaX,
-        y: vp.y - e.deltaY,
-      });
-    }
-  };
-
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'));
@@ -1545,7 +1805,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     }
   };
 
-  const selectedTextIds = new Set(selectedRefs.filter((r) => r.kind === 'text').map((r) => r.id));
+  const selectedTextIds = useMemo(
+    () => new Set(selectedRefs.filter((r) => r.kind === 'text').map((r) => r.id)),
+    [selectedRefs]
+  );
 
   const isCustomCanvasCursor =
     activeTool === 'pen' ||
@@ -1589,7 +1852,6 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   return (
     <div
       ref={containerRef}
-      onWheel={handleWheel}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
       className="relative flex-1 h-full overflow-hidden canvas-no-touch"
@@ -1634,8 +1896,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         selectedTextIds={selectedTextIds}
         readOnly={false}
         onSelectText={(id) => onSelectionChange([{ kind: 'text', id }])}
-        onStartEdit={(id) => setEditingTextId(id)}
-        onStopEdit={() => setEditingTextId(null)}
+        onStartEdit={(id) => {
+          editingTextIdRef.current = id;
+          setEditingTextId(id);
+        }}
+        onStopEdit={stopEditingTextBox}
         onChangeTextBox={(id, patch, commit) => {
           const next: PageContentData = {
             ...contentRef.current,
@@ -1643,6 +1908,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               tb.id === id ? { ...tb, ...patch } : tb
             ),
           };
+          contentRef.current = next;
           if (commit) onCommitContent(next, 'Edit Text');
           else onPreviewContent(next);
         }}
@@ -1651,10 +1917,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             ...contentRef.current,
             textBoxes: contentRef.current.textBoxes.filter((tb) => tb.id !== id),
           };
+          contentRef.current = next;
           onCommitContent(next, 'Delete Text Box');
           setEditingTextId(null);
         }}
       />
     </div>
   );
-};
+});
+

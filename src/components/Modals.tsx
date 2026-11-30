@@ -370,7 +370,7 @@ export const ExportImportModal: React.FC<{
             className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-slate-100 dark:bg-[#1C2130] hover:bg-slate-200 dark:hover:bg-[#252B3B] text-slate-800 dark:text-slate-100 font-medium transition-colors"
           >
             <span className="flex items-center gap-2">
-              <HardDrive className="w-4 h-4 text-slate-500" /> Download Notebook Backup (.skribble.json)
+              <HardDrive className="w-4 h-4 text-slate-500" /> Download Notebook Backup (.wboard.json)
             </span>
             <Download className="w-4 h-4 text-slate-400" />
           </button>
@@ -415,7 +415,7 @@ export const ExportImportModal: React.FC<{
           </label>
           <label className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-slate-100 dark:bg-[#1C2130] hover:bg-slate-200 dark:hover:bg-[#252B3B] text-slate-800 dark:text-slate-100 font-medium cursor-pointer transition-colors">
             <span className="flex items-center gap-2">
-              <Upload className="w-4 h-4 text-amber-500" /> Restore Notebook Backup (.skribble.json)
+              <Upload className="w-4 h-4 text-amber-500" /> Restore Notebook Backup (.wboard.json)
             </span>
             <Upload className="w-4 h-4 text-slate-400" />
             <input

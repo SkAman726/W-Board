@@ -268,7 +268,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         ? 'Recently Opened'
         : nav.kind === 'deleted'
           ? 'Recently Deleted'
-          : 'Skribble';
+          : 'W Board';
 
   const headerDescription =
     nav.kind === 'folder' && selectedFolder
@@ -337,7 +337,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             }`}
           >
             <BookOpen className="w-3.5 h-3.5 opacity-80" />
-            <span className="font-display font-semibold">Skribble</span>
+            <span className="font-display font-semibold">W Board</span>
           </button>
         </div>
       </header>
@@ -551,7 +551,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   onClick={() => setNav({ kind: 'all' })}
                   className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
                 >
-                  Skribble /
+                  W Board /
                 </button>
               )}
 

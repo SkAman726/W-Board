@@ -77,6 +77,8 @@ async function createWindow() {
   const serverUrl = await startLocalServer();
 
   mainWindow = new BrowserWindow({
+    title: 'W Board',
+    icon: path.join(__dirname, '..', 'build', 'icon.ico'),
     width: 1360,
     height: 860,
     minWidth: 960,

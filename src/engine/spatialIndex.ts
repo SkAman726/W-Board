@@ -54,12 +54,7 @@ export class SpatialGridIndex {
       this.insert(`stroke:${s.id}`, s.bounds);
     }
     for (const sh of content.shapes) {
-      this.insert(`shape:${sh.id}`, {
-        minX: sh.x - sh.strokeWidth,
-        minY: sh.y - sh.strokeWidth,
-        maxX: sh.x + sh.width + sh.strokeWidth,
-        maxY: sh.y + sh.height + sh.strokeWidth,
-      });
+      this.insert(`shape:${sh.id}`, getShapeBoundingBox(sh));
     }
     for (const tb of content.textBoxes) {
       this.insert(`text:${tb.id}`, {
@@ -205,6 +200,298 @@ export function splitStrokeByEraser(
     points: pts,
     bounds: computeStrokeBounds(pts, stroke.size + 4),
   }));
+
+  return { modified: true, replacements };
+}
+
+function rotatePoint2D(
+  x: number,
+  y: number,
+  cx: number,
+  cy: number,
+  angle: number
+): { x: number; y: number } {
+  if (!angle) return { x, y };
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dx = x - cx;
+  const dy = y - cy;
+  return {
+    x: cx + dx * cos - dy * sin,
+    y: cy + dx * sin + dy * cos,
+  };
+}
+
+export function getShapeBoundingBox(sh: ShapeObject): BoundingBox {
+  const cx = sh.x + sh.width / 2;
+  const cy = sh.y + sh.height / 2;
+  const pad = sh.strokeWidth + (sh.shapeType === 'arrow' ? Math.max(14, sh.strokeWidth * 5) : 4);
+  const basePts: Array<{ x: number; y: number }> = [
+    { x: sh.x, y: sh.y },
+    { x: sh.x + sh.width, y: sh.y },
+    { x: sh.x + sh.width, y: sh.y + sh.height },
+    { x: sh.x, y: sh.y + sh.height },
+  ];
+  if (sh.points && sh.points.length > 0) {
+    basePts.push(...sh.points);
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of basePts) {
+    const r = rotatePoint2D(pt.x, pt.y, cx, cy, sh.rotation);
+    if (r.x < minX) minX = r.x;
+    if (r.y < minY) minY = r.y;
+    if (r.x > maxX) maxX = r.x;
+    if (r.y > maxY) maxY = r.y;
+  }
+  return {
+    minX: minX - pad,
+    minY: minY - pad,
+    maxX: maxX + pad,
+    maxY: maxY + pad,
+  };
+}
+
+function samplePolylinePoints(
+  vertices: Array<{ x: number; y: number }>,
+  closed: boolean,
+  step = 4
+): StrokePoint[] {
+  if (vertices.length < 2) return [];
+  const pts: StrokePoint[] = [];
+  const count = closed ? vertices.length : vertices.length - 1;
+  let t = 0;
+
+  for (let i = 0; i < count; i++) {
+    const a = vertices[i];
+    const b = vertices[(i + 1) % vertices.length];
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    const segs = Math.max(1, Math.ceil(dist / step));
+    const startJ = i === 0 ? 0 : 1;
+    for (let j = startJ; j <= segs; j++) {
+      const f = j / segs;
+      pts.push({
+        x: a.x + (b.x - a.x) * f,
+        y: a.y + (b.y - a.y) * f,
+        p: 0.5,
+        tx: 0,
+        ty: 0,
+        t: t++,
+      });
+    }
+  }
+  return pts;
+}
+
+function sampleRoundedRectOutline(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  step = 4
+): Array<{ x: number; y: number }> {
+  const rx = w >= 0 ? x : x + w;
+  const ry = h >= 0 ? y : y + h;
+  const rw = Math.abs(w);
+  const rh = Math.abs(h);
+  const r = Math.max(0, Math.min(radius, rw / 2, rh / 2));
+
+  if (r < 0.5) {
+    return [
+      { x: rx, y: ry },
+      { x: rx + rw, y: ry },
+      { x: rx + rw, y: ry + rh },
+      { x: rx, y: ry + rh },
+    ];
+  }
+
+  const corners = [
+    { cx: rx + rw - r, cy: ry + r, start: -Math.PI / 2, end: 0 },
+    { cx: rx + rw - r, cy: ry + rh - r, start: 0, end: Math.PI / 2 },
+    { cx: rx + r, cy: ry + rh - r, start: Math.PI / 2, end: Math.PI },
+    { cx: rx + r, cy: ry + r, start: Math.PI, end: (Math.PI * 3) / 2 },
+  ];
+
+  const verts: Array<{ x: number; y: number }> = [];
+  const arcSteps = Math.max(4, Math.ceil((Math.PI * r * 0.5) / step));
+  for (const c of corners) {
+    for (let i = 0; i <= arcSteps; i++) {
+      const a = c.start + ((c.end - c.start) * i) / arcSteps;
+      verts.push({ x: c.cx + Math.cos(a) * r, y: c.cy + Math.sin(a) * r });
+    }
+  }
+  return verts;
+}
+
+export function convertShapeToOutlineStrokes(
+  shape: ShapeObject
+): Array<{ stroke: StrokeObject; closed: boolean }> {
+  const cx = shape.x + shape.width / 2;
+  const cy = shape.y + shape.height / 2;
+  const { x, y, width: w, height: h } = shape;
+
+  const makeStroke = (rawPts: Array<{ x: number; y: number }>, closed: boolean, suffix: string) => {
+    const transformed = rawPts.map((pt) => {
+      const fx = shape.flipX ? 2 * cx - pt.x : pt.x;
+      const fy = shape.flipY ? 2 * cy - pt.y : pt.y;
+      return rotatePoint2D(fx, fy, cx, cy, shape.rotation);
+    });
+    const sampled = samplePolylinePoints(transformed, closed, 4);
+    const stroke: StrokeObject = {
+      id: `${shape.id}-e${suffix}-${Date.now().toString(36)}`,
+      tool: 'pen',
+      color: shape.strokeColor,
+      size: shape.strokeWidth,
+      opacity: shape.opacity,
+      pressureSensitivity: 0,
+      pressureEnabled: false,
+      points: sampled,
+      bounds: computeStrokeBounds(sampled, shape.strokeWidth + 4),
+      zIndex: shape.zIndex,
+      groupId: shape.groupId,
+    };
+    return { stroke, closed };
+  };
+
+  if (shape.shapeType === 'line' || shape.shapeType === 'arrow') {
+    const p1 = shape.points?.[0] ?? { x, y };
+    const p2 = shape.points?.[1] ?? { x: x + w, y: y + h };
+    const out = [makeStroke([p1, p2], false, '0')];
+    if (shape.shapeType === 'arrow') {
+      const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      const headLen = Math.max(12, shape.strokeWidth * 4.5);
+      const leftPt = {
+        x: p2.x - headLen * Math.cos(angle - Math.PI / 6),
+        y: p2.y - headLen * Math.sin(angle - Math.PI / 6),
+      };
+      const rightPt = {
+        x: p2.x - headLen * Math.cos(angle + Math.PI / 6),
+        y: p2.y - headLen * Math.sin(angle + Math.PI / 6),
+      };
+      out.push(makeStroke([leftPt, p2], false, '1'));
+      out.push(makeStroke([rightPt, p2], false, '2'));
+    }
+    return out;
+  }
+
+  let verts: Array<{ x: number; y: number }> = [];
+  switch (shape.shapeType) {
+    case 'rectangle':
+    case 'square':
+      verts = [
+        { x, y },
+        { x: x + w, y },
+        { x: x + w, y: y + h },
+        { x, y: y + h },
+      ];
+      break;
+    case 'flowchart-process':
+      verts = sampleRoundedRectOutline(x, y, w, h, 8);
+      break;
+    case 'flowchart-terminator':
+      verts = sampleRoundedRectOutline(x, y, w, h, Math.min(Math.abs(w), Math.abs(h)) * 0.5);
+      break;
+    case 'flowchart-io': {
+      const skew = Math.min(Math.abs(w) * 0.2, 28);
+      verts = [
+        { x: x + skew, y },
+        { x: x + w, y },
+        { x: x + w - skew, y: y + h },
+        { x, y: y + h },
+      ];
+      break;
+    }
+    case 'circle':
+    case 'ellipse': {
+      const rx = Math.max(1, Math.abs(w) / 2);
+      const ry = Math.max(1, Math.abs(h) / 2);
+      const approxPerimeter = Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
+      const steps = Math.max(48, Math.min(360, Math.ceil(approxPerimeter / 4)));
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        verts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+      }
+      break;
+    }
+    case 'triangle':
+      verts = [
+        { x: x + w / 2, y },
+        { x: x + w, y: y + h },
+        { x, y: y + h },
+      ];
+      break;
+    case 'diamond':
+    case 'flowchart-decision':
+      verts = [
+        { x: x + w / 2, y },
+        { x: x + w, y: y + h / 2 },
+        { x: x + w / 2, y: y + h },
+        { x, y: y + h / 2 },
+      ];
+      break;
+    case 'polygon': {
+      if (shape.points && shape.points.length >= 3) {
+        verts = shape.points.map((p) => ({ x: p.x, y: p.y }));
+      } else {
+        const sides = Math.max(3, Math.min(32, Math.round(shape.sides ?? 6)));
+        const rx = Math.abs(w) / 2;
+        const ry = Math.abs(h) / 2;
+        for (let i = 0; i < sides; i++) {
+          const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
+          verts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+        }
+      }
+      break;
+    }
+  }
+
+  return verts.length >= 2 ? [makeStroke(verts, true, '0')] : [];
+}
+
+// Partial Eraser for recognized / geometric shapes: converts the shape outline into clean cut ink strokes only if touched
+export function splitShapeByEraser(
+  shape: ShapeObject,
+  cx: number,
+  cy: number,
+  radius: number
+): { modified: boolean; replacements: StrokeObject[] } {
+  const outlines = convertShapeToOutlineStrokes(shape);
+  if (outlines.length === 0) return { modified: false, replacements: [] };
+
+  let anyModified = false;
+  const replacements: StrokeObject[] = [];
+
+  for (const { stroke, closed } of outlines) {
+    let candidate = stroke;
+
+    // For closed shapes, rotate the point ring so the first hit point sits at index 0.
+    // This ensures erasing a gap anywhere on a circle/square yields a single continuous stroke instead of splitting at the seam.
+    if (closed && stroke.points.length > 3) {
+      const hitR = radius + stroke.size * 0.35;
+      const ring = stroke.points.slice(0, -1); // remove duplicate closing vertex before rotating
+      const firstHitIdx = ring.findIndex((pt) => Math.hypot(pt.x - cx, pt.y - cy) <= hitR);
+      if (firstHitIdx > 0) {
+        const rotatedRing = [...ring.slice(firstHitIdx), ...ring.slice(0, firstHitIdx)];
+        candidate = {
+          ...stroke,
+          points: rotatedRing,
+        };
+      }
+    }
+
+    const res = splitStrokeByEraser(candidate, cx, cy, radius);
+    if (res.modified) {
+      anyModified = true;
+    }
+    replacements.push(...res.replacements);
+  }
+
+  if (!anyModified) {
+    return { modified: false, replacements: [] };
+  }
 
   return { modified: true, replacements };
 }
@@ -587,6 +874,87 @@ export function rotateSelectedObjects(
         x: nc.x - im.width / 2,
         y: nc.y - im.height / 2,
         rotation: (im.rotation || 0) + deltaRad,
+      };
+    }),
+  };
+}
+
+export function flipSelectedObjects(
+  content: PageContentData,
+  selected: SelectedObjectRef[],
+  axis: 'horizontal' | 'vertical'
+): PageContentData {
+  const bounds = getSelectionBounds(content, selected);
+  if (!bounds) return content;
+  const cx = (bounds.minX + bounds.maxX) / 2;
+  const cy = (bounds.minY + bounds.maxY) / 2;
+  const idMap = new Set(selected.map((s) => `${s.kind}:${s.id}`));
+  const isH = axis === 'horizontal';
+
+  const flipPt = (x: number, y: number) => ({
+    x: isH ? 2 * cx - x : x,
+    y: isH ? y : 2 * cy - y,
+  });
+
+  return {
+    ...content,
+    strokes: content.strokes.map((s) => {
+      if (!idMap.has(`stroke:${s.id}`)) return s;
+      const points = s.points.map((p) => {
+        const fp = flipPt(p.x, p.y);
+        return { ...p, x: fp.x, y: fp.y };
+      });
+      return { ...s, points, bounds: computeStrokeBounds(points, s.size + 4) };
+    }),
+    shapes: content.shapes.map((sh) => {
+      if (!idMap.has(`shape:${sh.id}`)) return sh;
+      if (sh.points && (sh.shapeType === 'line' || sh.shapeType === 'arrow' || sh.shapeType === 'polygon')) {
+        const pts = sh.points.map((p) => flipPt(p.x, p.y));
+        const xs = pts.map((p) => p.x);
+        const ys = pts.map((p) => p.y);
+        return {
+          ...sh,
+          points: pts,
+          x: Math.min(...xs),
+          y: Math.min(...ys),
+          width: Math.max(2, Math.max(...xs) - Math.min(...xs)),
+          height: Math.max(2, Math.max(...ys) - Math.min(...ys)),
+        };
+      }
+      const scx = sh.x + sh.width / 2;
+      const scy = sh.y + sh.height / 2;
+      const nc = flipPt(scx, scy);
+      return {
+        ...sh,
+        x: nc.x - sh.width / 2,
+        y: nc.y - sh.height / 2,
+        rotation: -(sh.rotation || 0),
+        flipX: isH ? !sh.flipX : sh.flipX,
+        flipY: isH ? sh.flipY : !sh.flipY,
+      };
+    }),
+    textBoxes: content.textBoxes.map((tb) => {
+      if (!idMap.has(`text:${tb.id}`)) return tb;
+      const tcx = tb.x + tb.width / 2;
+      const tcy = tb.y + tb.height / 2;
+      const nc = flipPt(tcx, tcy);
+      return {
+        ...tb,
+        x: nc.x - tb.width / 2,
+        y: nc.y - tb.height / 2,
+        rotation: -(tb.rotation || 0),
+      };
+    }),
+    images: content.images.map((im) => {
+      if (!idMap.has(`image:${im.id}`)) return im;
+      const icx = im.x + im.width / 2;
+      const icy = im.y + im.height / 2;
+      const nc = flipPt(icx, icy);
+      return {
+        ...im,
+        x: nc.x - im.width / 2,
+        y: nc.y - im.height / 2,
+        rotation: -(im.rotation || 0),
       };
     }),
   };

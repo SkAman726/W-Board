@@ -139,7 +139,118 @@ function getPointRadius(stroke: StrokeObject, i: number): number {
   return Math.max(0.4, baseRadius * factor * taper);
 }
 
-// Render a single vector stroke with fast GPU path for constant-width strokes & smooth variable-width ribbon tessellation
+// Remove sub-pixel clustered samples generated while writing slowly so tangent normals
+// and quadratic segments never stair-step or self-intersect.
+function dedupeRenderPoints(pts: StrokePoint[], minSpacing: number): StrokePoint[] {
+  if (pts.length <= 2 || minSpacing <= 0) return pts;
+  const out: StrokePoint[] = [pts[0]];
+  let last = pts[0];
+  const minSq = minSpacing * minSpacing;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i];
+    const dx = p.x - last.x;
+    const dy = p.y - last.y;
+    if (dx * dx + dy * dy >= minSq) {
+      out.push(p);
+      last = p;
+    }
+  }
+  const end = pts[pts.length - 1];
+  const edx = end.x - last.x;
+  const edy = end.y - last.y;
+  if (edx * edx + edy * edy > 1e-4) {
+    out.push(end);
+  } else if (out.length === 1) {
+    out.push(end);
+  } else {
+    out[out.length - 1] = end;
+  }
+  return out;
+}
+
+// Compute a stable unit tangent at index i over an arc-length window so closely spaced
+// slow-writing points never produce quantized 0°/45°/90° jagged ribbon normals.
+function computeWindowTangent(
+  pts: StrokePoint[],
+  i: number,
+  windowDist: number
+): { dx: number; dy: number } {
+  const curr = pts[i];
+  let backIdx = i;
+  let accBack = 0;
+  while (backIdx > 0 && accBack < windowDist) {
+    const a = pts[backIdx];
+    const b = pts[backIdx - 1];
+    accBack += Math.hypot(a.x - b.x, a.y - b.y);
+    backIdx--;
+  }
+  let fwdIdx = i;
+  let accFwd = 0;
+  while (fwdIdx < pts.length - 1 && accFwd < windowDist) {
+    const a = pts[fwdIdx];
+    const b = pts[fwdIdx + 1];
+    accFwd += Math.hypot(b.x - a.x, b.y - a.y);
+    fwdIdx++;
+  }
+  const dx = pts[fwdIdx].x - pts[backIdx].x;
+  const dy = pts[fwdIdx].y - pts[backIdx].y;
+  const len = Math.hypot(dx, dy);
+  if (len > 1e-4) {
+    return { dx: dx / len, dy: dy / len };
+  }
+  const fallbackNext = pts[Math.min(pts.length - 1, i + 1)];
+  const fallbackPrev = pts[Math.max(0, i - 1)];
+  const fdx = fallbackNext.x - fallbackPrev.x;
+  const fdy = fallbackNext.y - fallbackPrev.y;
+  const flen = Math.hypot(fdx, fdy);
+  if (flen > 1e-4) return { dx: fdx / flen, dy: fdy / flen };
+  // Ultimate fallback: non-zero unit vector so radius never collapses
+  return { dx: 1, dy: 0 };
+}
+
+interface CachedStrokePath {
+  len: number;
+  size: number;
+  tool: string;
+  pressure: boolean;
+  smoothness: number | undefined;
+  mode: 'fill' | 'stroke';
+  path: Path2D;
+}
+
+const strokePathCache =
+  typeof WeakMap !== 'undefined' ? new WeakMap<StrokePoint[], CachedStrokePath>() : null;
+
+const dotPatternCache = new Map<string, HTMLCanvasElement>();
+
+function getDotTileCanvas(spacing: number, dotR: number, color: string): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const rBucket = Math.round(dotR * 10) / 10;
+  const key = `${spacing}:${rBucket}:${color}`;
+  const existing = dotPatternCache.get(key);
+  if (existing) return existing;
+
+  const scale = 2;
+  const tile = document.createElement('canvas');
+  tile.width = spacing * scale;
+  tile.height = spacing * scale;
+  const tctx = tile.getContext('2d');
+  if (!tctx) return null;
+  tctx.scale(scale, scale);
+  tctx.fillStyle = color;
+  tctx.beginPath();
+  tctx.arc(spacing * 0.5, spacing * 0.5, rBucket, 0, Math.PI * 2);
+  tctx.fill();
+
+  if (dotPatternCache.size > 32) {
+    const firstKey = dotPatternCache.keys().next().value;
+    if (firstKey !== undefined) dotPatternCache.delete(firstKey);
+  }
+  dotPatternCache.set(key, tile);
+  return tile;
+}
+
+// Render a single vector stroke with cached Path2D GPU acceleration & smooth variable-width ribbon tessellation
 export function drawStroke(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   stroke: StrokeObject,
@@ -170,19 +281,59 @@ export function drawStroke(
     ctx.lineWidth = stroke.size;
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'bevel';
+
+    if (typeof Path2D !== 'undefined' && strokePathCache) {
+      const cached = strokePathCache.get(pts);
+      if (
+        cached &&
+        cached.len === pts.length &&
+        cached.size === stroke.size &&
+        cached.tool === 'highlighter' &&
+        cached.mode === 'stroke'
+      ) {
+        ctx.stroke(cached.path);
+        ctx.restore();
+        return;
+      }
+      const renderPts = dedupeRenderPoints(pts, 1.1);
+      const p2d = new Path2D();
+      p2d.moveTo(renderPts[0].x, renderPts[0].y);
+      if (renderPts.length === 2) {
+        p2d.lineTo(renderPts[1].x, renderPts[1].y);
+      } else {
+        for (let i = 1; i < renderPts.length - 1; i++) {
+          const mx = (renderPts[i].x + renderPts[i + 1].x) * 0.5;
+          const my = (renderPts[i].y + renderPts[i + 1].y) * 0.5;
+          p2d.quadraticCurveTo(renderPts[i].x, renderPts[i].y, mx, my);
+        }
+        p2d.lineTo(renderPts[renderPts.length - 1].x, renderPts[renderPts.length - 1].y);
+      }
+      strokePathCache.set(pts, {
+        len: pts.length,
+        size: stroke.size,
+        tool: 'highlighter',
+        pressure: false,
+        smoothness: stroke.smoothness,
+        mode: 'stroke',
+        path: p2d,
+      });
+      ctx.stroke(p2d);
+      ctx.restore();
+      return;
+    }
+
+    const renderPts = dedupeRenderPoints(pts, 1.1);
     ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    if (stroke.smoothness === 0 || pts.length === 2) {
-      for (let i = 1; i < pts.length; i++) {
-        ctx.lineTo(pts[i].x, pts[i].y);
-      }
+    ctx.moveTo(renderPts[0].x, renderPts[0].y);
+    if (renderPts.length === 2) {
+      ctx.lineTo(renderPts[1].x, renderPts[1].y);
     } else {
-      for (let i = 1; i < pts.length - 1; i++) {
-        const mx = (pts[i].x + pts[i + 1].x) * 0.5;
-        const my = (pts[i].y + pts[i + 1].y) * 0.5;
-        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      for (let i = 1; i < renderPts.length - 1; i++) {
+        const mx = (renderPts[i].x + renderPts[i + 1].x) * 0.5;
+        const my = (renderPts[i].y + renderPts[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(renderPts[i].x, renderPts[i].y, mx, my);
       }
-      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+      ctx.lineTo(renderPts[renderPts.length - 1].x, renderPts[renderPts.length - 1].y);
     }
     ctx.stroke();
     ctx.restore();
@@ -235,25 +386,68 @@ export function drawStroke(
   const isRawMode = stroke.smoothness === 0;
 
   // Fast GPU-accelerated constant-width path (Pressure OFF on Pen / Brush / Smooth Pencil)
-  // Zero polygon tessellation allocations & exact constant stroke thickness!
+  // Cached in Path2D WeakMap so scrolling/panning/zooming does zero geometry recomputation.
   if (!usePressure && stroke.tool !== 'fountain') {
     ctx.strokeStyle = stroke.color;
-    ctx.lineWidth = Math.max(1, stroke.size);
+    ctx.lineWidth = Math.max(0.5, stroke.size);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    if (typeof Path2D !== 'undefined' && strokePathCache) {
+      const cached = strokePathCache.get(pts);
+      if (
+        cached &&
+        cached.len === pts.length &&
+        cached.size === stroke.size &&
+        cached.tool === stroke.tool &&
+        cached.pressure === false &&
+        cached.smoothness === stroke.smoothness &&
+        cached.mode === 'stroke'
+      ) {
+        ctx.stroke(cached.path);
+        ctx.restore();
+        return;
+      }
+
+      const renderPts = dedupeRenderPoints(pts, isRawMode ? 0.75 : 1.15);
+      const p2d = new Path2D();
+      p2d.moveTo(renderPts[0].x, renderPts[0].y);
+      if (renderPts.length === 2) {
+        p2d.lineTo(renderPts[1].x, renderPts[1].y);
+      } else {
+        for (let i = 1; i < renderPts.length - 1; i++) {
+          const mx = (renderPts[i].x + renderPts[i + 1].x) * 0.5;
+          const my = (renderPts[i].y + renderPts[i + 1].y) * 0.5;
+          p2d.quadraticCurveTo(renderPts[i].x, renderPts[i].y, mx, my);
+        }
+        p2d.lineTo(renderPts[renderPts.length - 1].x, renderPts[renderPts.length - 1].y);
+      }
+      strokePathCache.set(pts, {
+        len: pts.length,
+        size: stroke.size,
+        tool: stroke.tool,
+        pressure: false,
+        smoothness: stroke.smoothness,
+        mode: 'stroke',
+        path: p2d,
+      });
+      ctx.stroke(p2d);
+      ctx.restore();
+      return;
+    }
+
+    const renderPts = dedupeRenderPoints(pts, isRawMode ? 0.75 : 1.15);
     ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    if (isRawMode || pts.length === 2) {
-      for (let i = 1; i < pts.length; i++) {
-        ctx.lineTo(pts[i].x, pts[i].y);
-      }
+    ctx.moveTo(renderPts[0].x, renderPts[0].y);
+    if (renderPts.length === 2) {
+      ctx.lineTo(renderPts[1].x, renderPts[1].y);
     } else {
-      for (let i = 1; i < pts.length - 1; i++) {
-        const mx = (pts[i].x + pts[i + 1].x) * 0.5;
-        const my = (pts[i].y + pts[i + 1].y) * 0.5;
-        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      for (let i = 1; i < renderPts.length - 1; i++) {
+        const mx = (renderPts[i].x + renderPts[i + 1].x) * 0.5;
+        const my = (renderPts[i].y + renderPts[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(renderPts[i].x, renderPts[i].y, mx, my);
       }
-      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+      ctx.lineTo(renderPts[renderPts.length - 1].x, renderPts[renderPts.length - 1].y);
     }
     ctx.stroke();
     ctx.restore();
@@ -261,74 +455,149 @@ export function drawStroke(
   }
 
   // Variable-width outline ribbon tessellation (Pressure ON or Calligraphic Fountain)
-  const leftEdge: Array<{ x: number; y: number }> = new Array(pts.length);
-  const rightEdge: Array<{ x: number; y: number }> = new Array(pts.length);
+  // Check Path2D cache first — eliminates 100% of tangent/ribbon math on committed strokes during pan/scroll/zoom!
+  if (typeof Path2D !== 'undefined' && strokePathCache) {
+    const cached = strokePathCache.get(pts);
+    if (
+      cached &&
+      cached.len === pts.length &&
+      cached.size === stroke.size &&
+      cached.tool === stroke.tool &&
+      cached.pressure === usePressure &&
+      cached.smoothness === stroke.smoothness &&
+      cached.mode === 'fill'
+    ) {
+      ctx.fillStyle = stroke.color;
+      ctx.fill(cached.path);
+      ctx.restore();
+      return;
+    }
+  }
 
-  for (let i = 0; i < pts.length; i++) {
-    const prev = pts[Math.max(0, i - 1)];
-    const curr = pts[i];
-    const next = pts[Math.min(pts.length - 1, i + 1)];
+  // Deduplicate tightly clustered slow-writing samples first so ribbon edges stay silky-smooth.
+  const minRibbonSpacing = Math.max(1.15, Math.min(2.4, stroke.size * 0.22));
+  const renderPts = dedupeRenderPoints(pts, minRibbonSpacing);
+  const renderStroke = renderPts === pts ? stroke : { ...stroke, points: renderPts };
 
-    let dx = next.x - prev.x;
-    let dy = next.y - prev.y;
-    const len = Math.hypot(dx, dy) || 1;
-    dx /= len;
-    dy /= len;
+  if (renderPts.length === 1) {
+    const r = getPointRadius(renderStroke, 0);
+    ctx.fillStyle = stroke.color;
+    ctx.beginPath();
+    ctx.arc(renderPts[0].x, renderPts[0].y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
 
-    const nx = -dy;
-    const ny = dx;
-    const r = getPointRadius(stroke, i);
+  // Compute raw radii and apply a light 3-tap smoothing pass so slow pressure jitter never notches edges
+  const rawRadii = new Array<number>(renderPts.length);
+  for (let i = 0; i < renderPts.length; i++) {
+    rawRadii[i] = getPointRadius(renderStroke, i);
+  }
+  const smoothRadii = new Array<number>(renderPts.length);
+  for (let i = 0; i < renderPts.length; i++) {
+    if (i === 0 || i === renderPts.length - 1) {
+      smoothRadii[i] = rawRadii[i];
+    } else {
+      smoothRadii[i] = 0.25 * rawRadii[i - 1] + 0.5 * rawRadii[i] + 0.25 * rawRadii[i + 1];
+    }
+  }
+
+  // Compute arc-length windowed tangents and smooth consecutive unit vectors to prevent normal flipping
+  const tangentWindow = Math.max(3.5, stroke.size * 0.9);
+  const rawTangents = new Array<{ dx: number; dy: number }>(renderPts.length);
+  for (let i = 0; i < renderPts.length; i++) {
+    rawTangents[i] = computeWindowTangent(renderPts, i, tangentWindow);
+  }
+
+  const leftEdge: Array<{ x: number; y: number }> = new Array(renderPts.length);
+  const rightEdge: Array<{ x: number; y: number }> = new Array(renderPts.length);
+
+  for (let i = 0; i < renderPts.length; i++) {
+    let tx = rawTangents[i].dx;
+    let ty = rawTangents[i].dy;
+    if (i > 0 && i < renderPts.length - 1) {
+      tx = 0.25 * rawTangents[i - 1].dx + 0.5 * tx + 0.25 * rawTangents[i + 1].dx;
+      ty = 0.25 * rawTangents[i - 1].dy + 0.5 * ty + 0.25 * rawTangents[i + 1].dy;
+      const tLen = Math.hypot(tx, ty);
+      if (tLen > 1e-4) {
+        tx /= tLen;
+        ty /= tLen;
+      } else {
+        tx = rawTangents[i].dx;
+        ty = rawTangents[i].dy;
+      }
+    }
+
+    const nx = -ty;
+    const ny = tx;
+    const r = smoothRadii[i];
+    const curr = renderPts[i];
 
     leftEdge[i] = { x: curr.x + nx * r, y: curr.y + ny * r };
     rightEdge[i] = { x: curr.x - nx * r, y: curr.y - ny * r };
   }
 
-  ctx.fillStyle = stroke.color;
-  ctx.beginPath();
-  ctx.moveTo(leftEdge[0].x, leftEdge[0].y);
+  const buildRibbonInto = (target: Path2D | CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) => {
+    target.moveTo(leftEdge[0].x, leftEdge[0].y);
 
-  if (isRawMode || leftEdge.length === 2) {
-    for (let i = 1; i < leftEdge.length; i++) {
-      ctx.lineTo(leftEdge[i].x, leftEdge[i].y);
+    if (leftEdge.length === 2) {
+      target.lineTo(leftEdge[1].x, leftEdge[1].y);
+    } else {
+      for (let i = 1; i < leftEdge.length - 1; i++) {
+        const mx = (leftEdge[i].x + leftEdge[i + 1].x) * 0.5;
+        const my = (leftEdge[i].y + leftEdge[i + 1].y) * 0.5;
+        target.quadraticCurveTo(leftEdge[i].x, leftEdge[i].y, mx, my);
+      }
+      const lastL = leftEdge[leftEdge.length - 1];
+      target.lineTo(lastL.x, lastL.y);
     }
-  } else {
-    for (let i = 1; i < leftEdge.length - 1; i++) {
-      const mx = (leftEdge[i].x + leftEdge[i + 1].x) * 0.5;
-      const my = (leftEdge[i].y + leftEdge[i + 1].y) * 0.5;
-      ctx.quadraticCurveTo(leftEdge[i].x, leftEdge[i].y, mx, my);
-    }
+
     const lastL = leftEdge[leftEdge.length - 1];
-    ctx.lineTo(lastL.x, lastL.y);
-  }
+    const lastPt = renderPts[renderPts.length - 1];
+    const lastR = smoothRadii[renderPts.length - 1];
+    const endAngle = Math.atan2(lastL.y - lastPt.y, lastL.x - lastPt.x);
+    target.arc(lastPt.x, lastPt.y, lastR, endAngle, endAngle + Math.PI, true);
 
-  const lastL = leftEdge[leftEdge.length - 1];
-  const lastPt = pts[pts.length - 1];
-  const lastR = getPointRadius(stroke, pts.length - 1);
-  const endAngle = Math.atan2(lastL.y - lastPt.y, lastL.x - lastPt.x);
-  ctx.arc(lastPt.x, lastPt.y, lastR, endAngle, endAngle + Math.PI, true);
+    if (rightEdge.length === 2) {
+      target.lineTo(rightEdge[0].x, rightEdge[0].y);
+    } else {
+      for (let i = rightEdge.length - 2; i >= 1; i--) {
+        const mx = (rightEdge[i].x + rightEdge[i - 1].x) * 0.5;
+        const my = (rightEdge[i].y + rightEdge[i - 1].y) * 0.5;
+        target.quadraticCurveTo(rightEdge[i].x, rightEdge[i].y, mx, my);
+      }
+      const firstR = rightEdge[0];
+      target.lineTo(firstR.x, firstR.y);
+    }
 
-  if (isRawMode || rightEdge.length === 2) {
-    for (let i = rightEdge.length - 2; i >= 0; i--) {
-      ctx.lineTo(rightEdge[i].x, rightEdge[i].y);
-    }
-  } else {
-    for (let i = rightEdge.length - 2; i >= 1; i--) {
-      const mx = (rightEdge[i].x + rightEdge[i - 1].x) * 0.5;
-      const my = (rightEdge[i].y + rightEdge[i - 1].y) * 0.5;
-      ctx.quadraticCurveTo(rightEdge[i].x, rightEdge[i].y, mx, my);
-    }
     const firstR = rightEdge[0];
-    ctx.lineTo(firstR.x, firstR.y);
+    const firstPt = renderPts[0];
+    const firstRadius = smoothRadii[0];
+    const startAngle = Math.atan2(firstR.y - firstPt.y, firstR.x - firstPt.x);
+    target.arc(firstPt.x, firstPt.y, firstRadius, startAngle, startAngle + Math.PI, true);
+    target.closePath();
+  };
+
+  ctx.fillStyle = stroke.color;
+  if (typeof Path2D !== 'undefined' && strokePathCache) {
+    const p2d = new Path2D();
+    buildRibbonInto(p2d);
+    strokePathCache.set(pts, {
+      len: pts.length,
+      size: stroke.size,
+      tool: stroke.tool,
+      pressure: usePressure,
+      smoothness: stroke.smoothness,
+      mode: 'fill',
+      path: p2d,
+    });
+    ctx.fill(p2d);
+  } else {
+    ctx.beginPath();
+    buildRibbonInto(ctx);
+    ctx.fill();
   }
-
-  const firstR = rightEdge[0];
-  const firstPt = pts[0];
-  const firstRadius = getPointRadius(stroke, 0);
-  const startAngle = Math.atan2(firstR.y - firstPt.y, firstR.x - firstPt.x);
-  ctx.arc(firstPt.x, firstPt.y, firstRadius, startAngle, startAngle + Math.PI, true);
-
-  ctx.closePath();
-  ctx.fill();
   ctx.restore();
 }
 
@@ -343,9 +612,12 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeObject) {
   const cx = shape.x + shape.width / 2;
   const cy = shape.y + shape.height / 2;
 
-  if (shape.rotation) {
+  if (shape.rotation || shape.flipX || shape.flipY) {
     ctx.translate(cx, cy);
-    ctx.rotate(shape.rotation);
+    if (shape.rotation) ctx.rotate(shape.rotation);
+    if (shape.flipX || shape.flipY) {
+      ctx.scale(shape.flipX ? -1 : 1, shape.flipY ? -1 : 1);
+    }
     ctx.translate(-cx, -cy);
   }
 
@@ -431,8 +703,7 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeObject) {
         }
         ctx.closePath();
       } else {
-        // Default hexagon
-        const sides = 6;
+        const sides = Math.max(3, Math.min(32, Math.round(shape.sides ?? 6)));
         const rx = Math.abs(w) / 2;
         const ry = Math.abs(h) / 2;
         for (let i = 0; i < sides; i++) {
@@ -551,14 +822,25 @@ export function drawPaperBackground(
   const startY = Math.floor(minY / spacing) * spacing;
 
   if (page.paperStyle === 'dot' && viewport.scale >= 0.25) {
-    ctx.fillStyle = patternColor;
     const dotR = Math.max(0.85, 1.2 / Math.sqrt(viewport.scale));
-    for (let x = startX; x <= maxX; x += spacing) {
-      for (let y = startY; y <= maxY; y += spacing) {
-        ctx.beginPath();
-        ctx.arc(x, y, dotR, 0, Math.PI * 2);
-        ctx.fill();
+    const tile = getDotTileCanvas(spacing, dotR, patternColor);
+    const pat = tile ? ctx.createPattern(tile, 'repeat') : null;
+    if (pat) {
+      if (typeof DOMMatrix !== 'undefined' && pat.setTransform) {
+        pat.setTransform(new DOMMatrix().translate(-spacing * 0.5, -spacing * 0.5).scale(0.5));
       }
+      ctx.fillStyle = pat;
+      ctx.fillRect(startX - spacing, startY - spacing, maxX - startX + spacing * 2, maxY - startY + spacing * 2);
+    } else {
+      ctx.fillStyle = patternColor;
+      ctx.beginPath();
+      for (let x = startX; x <= maxX; x += spacing) {
+        for (let y = startY; y <= maxY; y += spacing) {
+          ctx.moveTo(x + dotR, y);
+          ctx.arc(x, y, dotR, 0, Math.PI * 2);
+        }
+      }
+      ctx.fill();
     }
   } else if (page.paperStyle === 'grid' && viewport.scale >= 0.2) {
     ctx.strokeStyle = patternColor;
@@ -601,7 +883,6 @@ export function renderCommittedPage(
   onImageLoad?: () => void
 ) {
   ctx.clearRect(0, 0, width, height);
-  highlighterCtx.clearRect(0, 0, width, height);
 
   // Visible world-space frustum with safety margin for thick strokes & rotated items
   const margin = 80 / Math.max(0.15, viewport.scale);
