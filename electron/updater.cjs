@@ -318,7 +318,7 @@ function cleanupOldOtaDirs(otaRoot, keepFolderName) {
   }
 }
 
-async function downloadAndApplyUpdate(app, manifest, onProgress) {
+async function downloadAndApplyUpdate(app, manifest, onProgress, onRestart) {
   const emit = (payload) => {
     if (typeof onProgress === 'function') {
       try {
@@ -439,12 +439,19 @@ async function downloadAndApplyUpdate(app, manifest, onProgress) {
     if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
     cleanupOldOtaDirs(otaRoot, finalFolderName);
 
-    emit({ stage: 'restarting', percent: 100, message: 'Restarting W Board...' });
+    emit({ stage: 'restarting', percent: 100, message: 'Applying update & restarting W Board...' });
 
     setTimeout(() => {
-      app.relaunch();
-      app.exit(0);
-    }, 550);
+      if (typeof onRestart === 'function') {
+        Promise.resolve(onRestart()).catch(() => {
+          app.relaunch({ args: process.argv.slice(1) });
+          app.quit();
+        });
+      } else {
+        app.relaunch({ args: process.argv.slice(1) });
+        app.quit();
+      }
+    }, 350);
 
     return { ok: true, version: safeVersion, restarting: true };
   } catch (err) {

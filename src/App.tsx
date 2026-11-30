@@ -341,7 +341,7 @@ export default function App() {
 
   // Brief minimum splash visibility so the startup loading screen transitions smoothly
   useEffect(() => {
-    const timer = window.setTimeout(() => setMinSplashDone(true), 2500);
+    const timer = window.setTimeout(() => setMinSplashDone(true), 3000);
     return () => clearTimeout(timer);
   }, []);
 

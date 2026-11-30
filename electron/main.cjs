@@ -106,6 +106,81 @@ async function startLocalServer() {
   }
 }
 
+function stopLocalServer() {
+  return new Promise((resolve) => {
+    const proc = serverProc;
+    serverProc = null;
+    if (!proc || proc.killed || proc.exitCode !== null) {
+      return resolve();
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (process.platform === 'win32' && proc.pid) {
+        try {
+          spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+        } catch {
+          // ignore taskkill errors
+        }
+      } else {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+      }
+      setTimeout(finish, 200);
+    }, 1500);
+
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      finish();
+    });
+
+    try {
+      proc.kill();
+    } catch {
+      clearTimeout(timer);
+      finish();
+    }
+  });
+}
+
+async function restartAppWithOtaUpdate() {
+  try {
+    await stopLocalServer();
+    // Brief pause so Windows releases the localhost port cleanly
+    await new Promise((r) => setTimeout(r, 250));
+    const serverUrl = await startLocalServer();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        await mainWindow.webContents.session.clearCache();
+      } catch {
+        // ignore cache clear errors
+      }
+      await mainWindow.loadURL(serverUrl);
+      if (!mainWindow.isVisible()) {
+        mainWindow.show();
+      }
+      mainWindow.focus();
+      return;
+    }
+  } catch (err) {
+    console.error('In-place OTA reload failed, falling back to full relaunch:', err);
+  }
+
+  await stopLocalServer();
+  app.relaunch({ args: process.argv.slice(1) });
+  app.quit();
+}
+
 async function createWindow() {
   const serverUrl = await startLocalServer();
 
@@ -168,11 +243,16 @@ ipcMain.handle('wboard:check-for-updates', async (_evt, manifestUrlOverride) => 
 });
 
 ipcMain.handle('wboard:install-update', async (_evt, manifest) => {
-  return updater.downloadAndApplyUpdate(app, manifest, (progress) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('wboard:update-progress', progress);
-    }
-  });
+  return updater.downloadAndApplyUpdate(
+    app,
+    manifest,
+    (progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('wboard:update-progress', progress);
+      }
+    },
+    restartAppWithOtaUpdate
+  );
 });
 
 app.whenReady().then(createWindow).catch((err) => {
@@ -180,9 +260,24 @@ app.whenReady().then(createWindow).catch((err) => {
   app.quit();
 });
 
+app.on('before-quit', () => {
+  if (serverProc) {
+    try {
+      serverProc.kill();
+    } catch {
+      // ignore
+    }
+    serverProc = null;
+  }
+});
+
 app.on('window-all-closed', () => {
   if (serverProc) {
-    serverProc.kill();
+    try {
+      serverProc.kill();
+    } catch {
+      // ignore
+    }
     serverProc = null;
   }
   if (process.platform !== 'darwin') {
