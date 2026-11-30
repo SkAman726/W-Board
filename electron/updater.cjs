@@ -280,11 +280,17 @@ function extractZipArchive(zipPath, destDir) {
           '-ExecutionPolicy',
           'Bypass',
           '-Command',
-          'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force',
-          zipPath,
-          destDir,
+          'Expand-Archive -LiteralPath $env:WBOARD_ZIP_PATH -DestinationPath $env:WBOARD_DEST_DIR -Force',
         ],
-        { windowsHide: true, timeout: 60000 },
+        {
+          windowsHide: true,
+          timeout: 60000,
+          env: {
+            ...process.env,
+            WBOARD_ZIP_PATH: zipPath,
+            WBOARD_DEST_DIR: destDir,
+          },
+        },
         (err, _stdout, stderr) => {
           if (err) return reject(new Error(stderr || err.message));
           resolve();

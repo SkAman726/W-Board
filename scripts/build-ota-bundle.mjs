@@ -38,12 +38,17 @@ if (process.platform === 'win32') {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      'Compress-Archive -Path @($args[0], $args[1]) -DestinationPath $args[2] -Force',
-      distDir,
-      distServerDir,
-      zipPath,
+      'Compress-Archive -Path @($env:WBOARD_DIST_DIR, $env:WBOARD_SERVER_DIR) -DestinationPath $env:WBOARD_ZIP_PATH -Force',
     ],
-    { stdio: 'inherit' }
+    {
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        WBOARD_DIST_DIR: distDir,
+        WBOARD_SERVER_DIR: distServerDir,
+        WBOARD_ZIP_PATH: zipPath,
+      },
+    }
   );
 } else {
   execFileSync('zip', ['-r', '-q', zipPath, 'dist', 'dist-server'], {
