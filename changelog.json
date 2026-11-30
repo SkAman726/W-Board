@@ -1,15 +1,11 @@
 {
-  "version": "1.0.3",
-  "title": "W Board 1.0.3",
+  "version": "1.2.1",
+  "title": "W Board 1.2.1",
   "summary": "Initial desktop and web release of W Board.",
   "features": [
-    "Snap to grid Function",
-    "text tool fix",
-    "Quick Outside Dismissal of Text Box",
-    "Branded startup splash screen and custom icon support"
+    "Comming Soon"
   ],
   "fixes": [
-    "Overlapping on text box fixes",
-    "Minor Patch Fixes"
+    "Minor Visual Fixes"
   ]
 }

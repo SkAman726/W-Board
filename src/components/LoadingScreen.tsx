@@ -22,11 +22,11 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ visible }) => {
             transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
             className="flex flex-col items-center"
           >
-            <div className="relative flex items-center justify-center w-24 h-24 rounded-3xl bg-white/90 dark:bg-[#1B202A] border border-slate-200/80 dark:border-[#2A3242] shadow-[0_18px_48px_rgba(0,0,0,0.14)] dark:shadow-[0_20px_56px_rgba(0,0,0,0.55)]">
+            <div className="relative flex items-center justify-center w-24 h-24 rounded-3xl overflow-hidden bg-white/90 dark:bg-[#1B202A] border border-slate-200/80 dark:border-[#2A3242] shadow-[0_18px_48px_rgba(0,0,0,0.14)] dark:shadow-[0_20px_56px_rgba(0,0,0,0.55)]">
               <motion.img
                 src="/logo.png"
                 alt="W Board Logo"
-                className="w-16 h-16 object-contain"
+                className="w-16 h-16 object-cover rounded-2xl"
                 animate={{ rotate: 360 }}
                 transition={{ duration: 16, repeat: Infinity, ease: 'linear' }}
               />
