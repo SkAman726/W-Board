@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "title": "W Board 1.0.0",
+  "summary": "Initial desktop and web release of W Board.",
+  "features": [
+    "Infinite sketchpad canvas with pressure-sensitive ink engine",
+    "Independent per-pen width memory per workspace",
+    "Smooth inertial scrolling and cursor-centered zooming",
+    "Branded startup splash screen and custom icon support"
+  ],
+  "fixes": [
+    "Optimized stroke rendering and background pattern caching",
+    "Balanced radial tool wheel spacing for crisp labels"
+  ]
+}

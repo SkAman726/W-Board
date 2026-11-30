@@ -1,7 +1,7 @@
 {
-  "name": "skribble",
+  "name": "skribble-noteflow",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -9,14 +9,18 @@
     "start": "node server.ts",
     "build": "vite build",
     "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.mjs",
+    "build:ota": "vite build && npm run build:server && node scripts/build-ota-bundle.mjs",
     "electron:dev": "electron .",
     "build:win": "vite build && npm run build:server && electron-builder --win --x64",
     "preview": "vite preview",
-    "clean": "rm -rf dist dist-server release server.js",
+    "clean": "rm -rf dist dist-server release release-ota server.js",
     "lint": "tsc --noEmit"
   },
+  "wboard": {
+    "updateManifestUrl": "https://github.com/SkAman726/W-Board/releases/latest/download/update-manifest.json"
+  },
   "build": {
-    "appId": "com.noteflow.skribble",
+    "appId": "com.wboard.app",
     "productName": "W Board",
     "asar": false,
     "directories": {
@@ -71,11 +75,9 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "electron": "^45.5.0",
-    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
-    "tsx": "^4.23.15",
+    "tsx": "^4.21.0",
     "typescript": "^7.0.2"
   }
 }

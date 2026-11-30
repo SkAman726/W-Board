@@ -13,6 +13,7 @@ import {
   Maximize2,
   Menu,
   Moon,
+  RefreshCw,
   Search,
   Settings,
   Shapes,
@@ -191,6 +192,9 @@ interface MinimalTopBarProps {
   onToggleFullscreen: () => void;
   shapeDebugMode: boolean;
   onToggleShapeDebugMode: () => void;
+  hasUpdateAvailable?: boolean;
+  updateVersionLabel?: string;
+  onOpenUpdates: () => void;
 }
 
 const UPI_ID = 'skaman726@axl';
@@ -222,6 +226,9 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
   onToggleFullscreen,
   shapeDebugMode,
   onToggleShapeDebugMode,
+  hasUpdateAvailable = false,
+  updateVersionLabel,
+  onOpenUpdates,
 }) => {
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -718,16 +725,19 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
               setPaperMenuOpen(false);
               setShapeMenuOpen(false);
             }}
-            title="Settings"
-            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#232934] transition-colors"
+            title={hasUpdateAvailable ? 'Settings (Update available)' : 'Settings'}
+            className="relative p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#232934] transition-colors"
           >
             <Settings className="w-3.5 h-3.5" />
+            {hasUpdateAvailable && (
+              <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-blue-500 ring-2 ring-white dark:ring-[#15181C]" />
+            )}
           </button>
 
           {settingsMenuOpen && (
             <>
               <div className="fixed inset-0 z-30" onMouseDown={() => setSettingsMenuOpen(false)} />
-              <div className="absolute right-0 top-9 z-40 w-52 p-1.5 rounded-xl bg-white dark:bg-[#1A202A] border border-slate-200 dark:border-[#2C3545] shadow-2xl text-xs space-y-0.5">
+              <div className="absolute right-0 top-9 z-40 w-56 p-1.5 rounded-xl bg-white dark:bg-[#1A202A] border border-slate-200 dark:border-[#2C3545] shadow-2xl text-xs space-y-0.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -738,6 +748,26 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                 >
                   <Sliders className="w-3.5 h-3.5 text-blue-500" />
                   Drawing Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenUpdates();
+                    setSettingsMenuOpen(false);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#252D3B]"
+                >
+                  <span className="flex items-center gap-2">
+                    <RefreshCw className={`w-3.5 h-3.5 ${hasUpdateAvailable ? 'text-blue-500' : 'text-emerald-500'}`} />
+                    Software Updates
+                  </span>
+                  {hasUpdateAvailable ? (
+                    <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 text-[10px] font-semibold">
+                      {updateVersionLabel ? `v${updateVersionLabel}` : 'New'}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500">Check</span>
+                  )}
                 </button>
                 <div className="h-px bg-slate-200 dark:bg-[#2A3241] my-1" />
                 <button

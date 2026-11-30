@@ -37,6 +37,15 @@ import { CanvasWorkspace } from './components/CanvasWorkspace';
 import { ShapeDebugPanel } from './components/ShapeDebugPanel';
 import { DrawingSettingsModal } from './components/DrawingSettingsModal';
 import { LoadingScreen } from './components/LoadingScreen';
+import { UpdateModal } from './components/UpdateModal';
+import {
+  checkForAppUpdates,
+  getCurrentAppVersion,
+  installAppUpdate,
+  type UpdateCheckResult,
+  type UpdateProgressEvent,
+  type UpdateStatus,
+} from './lib/updater';
 import {
   DEFAULT_SHAPE_RECOGNITION_CONFIG,
   type ShapeClassificationDebug,
@@ -184,6 +193,16 @@ export default function App() {
   const [busyExport, setBusyExport] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Over-The-Air (OTA) App Updates State
+  const [currentAppVersion, setCurrentAppVersion] = useState('1.0.0');
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateModalMode, setUpdateModalMode] = useState<null | 'notification' | 'settings'>(null);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const [updateInstallError, setUpdateInstallError] = useState<string | null>(null);
+  const dismissedUpdateVersionRef = useRef<string | null>(null);
+
   // Corner-Based Shape Recognition config and optional debug telemetry
   const [shapeConfig, setShapeConfig] = useState<ShapeRecognitionConfig>(DEFAULT_SHAPE_RECOGNITION_CONFIG);
   const [shapeDebugMode, setShapeDebugMode] = useState(false);
@@ -318,6 +337,89 @@ export default function App() {
     const timer = window.setTimeout(() => setMinSplashDone(true), 850);
     return () => clearTimeout(timer);
   }, []);
+
+  // Over-The-Air (OTA) update check on startup and automatically whenever user connects to the internet
+  const runUpdateCheck = useCallback(async (manual: boolean) => {
+    if (manual) {
+      setUpdateStatus('checking');
+      setUpdateInstallError(null);
+    }
+    const result = await checkForAppUpdates();
+    setCurrentAppVersion(result.currentVersion);
+    setUpdateResult(result);
+    setUpdateStatus(result.status);
+
+    if (
+      !manual &&
+      result.status === 'update-available' &&
+      result.latest &&
+      dismissedUpdateVersionRef.current !== result.latest.version
+    ) {
+      setUpdateModalMode('notification');
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getCurrentAppVersion().then((ver) => {
+      if (active) setCurrentAppVersion(ver);
+    });
+
+    // Silent background check shortly after launch if online
+    const startupTimer = window.setTimeout(() => {
+      if (active && navigator.onLine !== false) {
+        void runUpdateCheck(false);
+      }
+    }, 1800);
+
+    const handleOnline = () => {
+      if (active) {
+        void runUpdateCheck(false);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      active = false;
+      clearTimeout(startupTimer);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [runUpdateCheck]);
+
+  const handleOpenUpdatesFromSettings = useCallback(() => {
+    setUpdateModalMode('settings');
+    setUpdateInstallError(null);
+    void runUpdateCheck(true);
+  }, [runUpdateCheck]);
+
+  const handleInstallAvailableUpdate = useCallback(async () => {
+    const latest = updateResult?.latest;
+    if (!latest || updateInstalling) return;
+    setUpdateInstalling(true);
+    setUpdateInstallError(null);
+    setUpdateProgress({
+      stage: 'downloading',
+      percent: 0,
+      message: `Downloading W Board ${latest.version}...`,
+    });
+
+    const res = await installAppUpdate(latest, (evt) => {
+      setUpdateProgress(evt);
+    });
+
+    if (!res.ok) {
+      setUpdateInstalling(false);
+      setUpdateInstallError(res.error || 'Could not install update.');
+    }
+  }, [updateResult, updateInstalling]);
+
+  const handleDismissUpdateModal = useCallback(() => {
+    if (updateInstalling) return;
+    if (updateModalMode === 'notification' && updateResult?.latest?.version) {
+      dismissedUpdateVersionRef.current = updateResult.latest.version;
+    }
+    setUpdateModalMode(null);
+  }, [updateInstalling, updateModalMode, updateResult]);
 
   const activePage: PageMeta | null = useMemo(
     () => pages.find((p) => p.id === activePageId) || null,
@@ -1756,6 +1858,21 @@ export default function App() {
           />
         )}
 
+        {updateModalMode && (
+          <UpdateModal
+            mode={updateModalMode}
+            status={updateStatus}
+            currentVersion={currentAppVersion}
+            result={updateResult}
+            installing={updateInstalling}
+            progress={updateProgress}
+            installError={updateInstallError}
+            onRefresh={() => void runUpdateCheck(true)}
+            onUpdateNow={() => void handleInstallAvailableUpdate()}
+            onCancel={handleDismissUpdateModal}
+          />
+        )}
+
         {toast && (
           <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-lg bg-slate-900/90 dark:bg-[#141820]/95 text-white text-xs font-medium border border-white/10 shadow-xl">
             {toast}
@@ -1842,6 +1959,9 @@ export default function App() {
             return next;
           });
         }}
+        hasUpdateAvailable={updateStatus === 'update-available'}
+        updateVersionLabel={updateResult?.latest?.version}
+        onOpenUpdates={handleOpenUpdatesFromSettings}
       />
 
       {/* FULL-BLEED INFINITE SKETCHPAD CANVAS + FLOATING TOP-RIGHT RADIAL TOOL & COLOR WHEEL */}
@@ -2327,6 +2447,10 @@ export default function App() {
               notify('Saved locally in browser storage');
             }
           }}
+          currentVersion={currentAppVersion}
+          updateStatus={updateStatus}
+          latestUpdateVersion={updateResult?.latest?.version}
+          onOpenUpdates={handleOpenUpdatesFromSettings}
           onClose={() => setOpenModal(null)}
         />
       )}
@@ -2336,6 +2460,21 @@ export default function App() {
           shortcuts={prefs.shortcuts}
           onChangeShortcuts={(shortcuts) => setPrefs((prev) => ({ ...prev, shortcuts }))}
           onClose={() => setOpenModal(null)}
+        />
+      )}
+
+      {updateModalMode && (
+        <UpdateModal
+          mode={updateModalMode}
+          status={updateStatus}
+          currentVersion={currentAppVersion}
+          result={updateResult}
+          installing={updateInstalling}
+          progress={updateProgress}
+          installError={updateInstallError}
+          onRefresh={() => void runUpdateCheck(true)}
+          onUpdateNow={() => void handleInstallAvailableUpdate()}
+          onCancel={handleDismissUpdateModal}
         />
       )}
 

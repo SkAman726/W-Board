@@ -31,6 +31,124 @@ async function startServer() {
     res.json({ ok: true, mode: 'offline-local-sqlite' });
   });
 
+  // --- App Version & Over-The-Air Update Manifest Check ---
+  const readAppMeta = () => {
+    try {
+      const pkgPath = path.resolve(process.cwd(), 'package.json');
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+        version?: string;
+        wboard?: { updateManifestUrl?: string };
+      };
+      const configuredUrl =
+        process.env.WBOARD_UPDATE_URL?.trim() ||
+        (pkg.wboard?.updateManifestUrl && !pkg.wboard.updateManifestUrl.includes('<YOUR_GITHUB_')
+          ? pkg.wboard.updateManifestUrl.trim()
+          : '');
+      return {
+        version: String(pkg.version || '1.0.0').trim(),
+        updateManifestUrl: configuredUrl,
+      };
+    } catch {
+      return { version: '1.0.0', updateManifestUrl: '' };
+    }
+  };
+
+  const compareSemver = (a: string, b: string): number => {
+    const pa = a.replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = b.replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+      if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    }
+    return 0;
+  };
+
+  app.get('/api/app/version', (_req, res) => {
+    const meta = readAppMeta();
+    res.json({
+      currentVersion: meta.version,
+      updateManifestUrl: meta.updateManifestUrl,
+    });
+  });
+
+  app.get('/api/app/check-update', async (_req, res) => {
+    const meta = readAppMeta();
+    if (!meta.updateManifestUrl) {
+      res.json({
+        status: 'not-configured',
+        currentVersion: meta.version,
+        checkedAt: Date.now(),
+      });
+      return;
+    }
+    try {
+      const parsedUrl = new URL(meta.updateManifestUrl);
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.hostname !== '127.0.0.1' && parsedUrl.hostname !== 'localhost') {
+        res.json({
+          status: 'error',
+          currentVersion: meta.version,
+          checkedAt: Date.now(),
+          error: 'Update manifest URL must use HTTPS.',
+        });
+        return;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      let raw: Record<string, unknown>;
+      try {
+        const resp = await fetch(meta.updateManifestUrl, {
+          cache: 'no-store',
+          headers: { Accept: 'application/json', 'User-Agent': 'W-Board-Updater' },
+          signal: controller.signal,
+        });
+        if (!resp.ok) throw new Error(`Update server responded with HTTP ${resp.status}`);
+        raw = (await resp.json()) as Record<string, unknown>;
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (!raw || typeof raw.version !== 'string' || typeof raw.bundleUrl !== 'string') {
+        res.json({
+          status: 'error',
+          currentVersion: meta.version,
+          checkedAt: Date.now(),
+          error: 'Invalid update manifest format.',
+        });
+        return;
+      }
+
+      const latest = {
+        version: raw.version.trim().replace(/^v/i, ''),
+        releasedAt: typeof raw.releasedAt === 'string' ? raw.releasedAt : undefined,
+        title: typeof raw.title === 'string' ? raw.title : `W Board ${raw.version}`,
+        summary: typeof raw.summary === 'string' ? raw.summary : '',
+        features: Array.isArray(raw.features) ? raw.features.map(String) : [],
+        fixes: Array.isArray(raw.fixes) ? raw.fixes.map(String) : [],
+        bundleUrl: raw.bundleUrl.trim(),
+        sha256: typeof raw.sha256 === 'string' ? raw.sha256.trim().toLowerCase() : undefined,
+      };
+
+      res.json({
+        status: compareSemver(latest.version, meta.version) > 0 ? 'update-available' : 'up-to-date',
+        currentVersion: meta.version,
+        latest,
+        checkedAt: Date.now(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach update server.';
+      const isOffline =
+        (err instanceof Error && err.name === 'AbortError') ||
+        /fetch failed|ENOTFOUND|ECONNREFUSED|network/i.test(msg);
+      res.json({
+        status: isOffline ? 'offline' : 'error',
+        currentVersion: meta.version,
+        checkedAt: Date.now(),
+        error: isOffline ? 'No internet connection.' : msg,
+      });
+    }
+  });
+
   // --- Offline-First Local SQLite Notebook Storage Routes ---
 
   app.get('/api/storage/bootstrap', (_req, res) => {

@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const updater = require('./updater.cjs');
 
 // Hardware acceleration is ENABLED by default for smooth graphic tablet ink rendering.
 // Only fall back to software rendering if the user explicitly toggled compatibility mode
@@ -22,6 +23,10 @@ let mainWindow = null;
 let serverProc = null;
 const LOCAL_PORT = Number(process.env.NOTEFLOW_PORT) || 34817;
 
+function getAppRoot() {
+  return app.isPackaged ? app.getAppPath() : path.resolve(__dirname, '..');
+}
+
 function waitForServer(url, timeoutMs = 12000) {
   const start = Date.now();
   return new Promise((resolve, reject) => {
@@ -41,30 +46,20 @@ function waitForServer(url, timeoutMs = 12000) {
   });
 }
 
-function startLocalServer() {
-  const isDev = !app.isPackaged;
-  const appRoot = isDev ? path.resolve(__dirname, '..') : app.getAppPath();
-  const dataDir = path.join(userDataDir, 'noteflow-data');
-  fs.mkdirSync(dataDir, { recursive: true });
-
+function spawnPackagedServer(appRoot, dataDir, distDir, serverEntry) {
   const env = {
     ...process.env,
-    NODE_ENV: isDev ? 'development' : 'production',
+    NODE_ENV: 'production',
     PORT: String(LOCAL_PORT),
     BIND_HOST: '127.0.0.1',
     DATA_DIR: dataDir,
-    DIST_DIR: path.join(appRoot, 'dist'),
+    DIST_DIR: distDir,
+    ELECTRON_RUN_AS_NODE: '1',
   };
 
-  if (isDev) {
-    // In dev mode, expect `npm run dev` on port 3000 or boot local tsx server
-    return Promise.resolve(`http://127.0.0.1:${process.env.DEV_PORT || 3000}`);
-  }
-
-  const serverEntry = path.join(appRoot, 'dist-server', 'server.mjs');
   serverProc = spawn(process.execPath, [serverEntry], {
     cwd: appRoot,
-    env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+    env,
     stdio: 'ignore',
     windowsHide: true,
   });
@@ -73,12 +68,52 @@ function startLocalServer() {
   return waitForServer(url).then(() => url);
 }
 
+async function startLocalServer() {
+  const isDev = !app.isPackaged;
+  const appRoot = getAppRoot();
+  const dataDir = path.join(userDataDir, 'noteflow-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  if (isDev) {
+    // In dev mode, expect `npm run dev` on port 3000 or boot local tsx server
+    return `http://127.0.0.1:${process.env.DEV_PORT || 3000}`;
+  }
+
+  const active = updater.resolveActivePaths(app, appRoot);
+  try {
+    return await spawnPackagedServer(appRoot, dataDir, active.distDir, active.serverEntry);
+  } catch (err) {
+    // Safety rollback: if an OTA bundle fails to start cleanly, revert to bundled app
+    if (active.isOta) {
+      console.error('OTA bundle failed to boot, rolling back to bundled version:', err);
+      if (serverProc) {
+        try {
+          serverProc.kill();
+        } catch {
+          // ignore
+        }
+        serverProc = null;
+      }
+      updater.rollbackOta(app);
+      return await spawnPackagedServer(
+        appRoot,
+        dataDir,
+        path.join(appRoot, 'dist'),
+        path.join(appRoot, 'dist-server', 'server.mjs')
+      );
+    }
+    throw err;
+  }
+}
+
 async function createWindow() {
   const serverUrl = await startLocalServer();
 
+  const iconPath = path.join(__dirname, '..', 'build', 'icon.ico');
+
   mainWindow = new BrowserWindow({
     title: 'W Board',
-    icon: path.join(__dirname, '..', 'build', 'icon.ico'),
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     width: 1360,
     height: 860,
     minWidth: 960,
@@ -124,8 +159,24 @@ ipcMain.handle('noteflow:set-software-fallback', (_evt, enabled) => {
   }
 });
 
+ipcMain.handle('wboard:get-app-version', () => {
+  return updater.getVersionInfo(app, getAppRoot());
+});
+
+ipcMain.handle('wboard:check-for-updates', async (_evt, manifestUrlOverride) => {
+  return updater.checkForUpdates(app, getAppRoot(), manifestUrlOverride);
+});
+
+ipcMain.handle('wboard:install-update', async (_evt, manifest) => {
+  return updater.downloadAndApplyUpdate(app, manifest, (progress) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('wboard:update-progress', progress);
+    }
+  });
+});
+
 app.whenReady().then(createWindow).catch((err) => {
-  console.error('Failed to launch NoteFlow desktop:', err);
+  console.error('Failed to launch W Board desktop:', err);
   app.quit();
 });
 
