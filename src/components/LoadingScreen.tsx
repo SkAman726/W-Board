@@ -44,7 +44,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ visible }) => {
             {/* Sleek indeterminate loading track */}
             <div className="mt-5 w-44 h-1 rounded-full bg-slate-200 dark:bg-[#252C3A] overflow-hidden relative">
               <motion.div
-                className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-gradient-to-r from-sky-400 via-blue-500 to-cyan-400"
+                className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-gradient-to-r from-emerald-400 via-teal-500 to-cyan-400"
                 initial={{ x: '-100%' }}
                 animate={{ x: '220%' }}
                 transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
