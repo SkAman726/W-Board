@@ -114,6 +114,7 @@ export default function App() {
   // Preferences & View state (Home Gallery <-> Infinite Writing Canvas)
   const [prefs, setPrefs] = useState<AppPreferences>(loadSavedPreferences);
   const [activeView, setActiveView] = useState<'home' | 'editor'>('home');
+  const [lastOpenedPageId, setLastOpenedPageId] = useState<string | null>(null);
   const [pagesDrawerOpen, setPagesDrawerOpen] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [minSplashDone, setMinSplashDone] = useState(false);
@@ -339,9 +340,9 @@ export default function App() {
     };
   }, [buildDefaultToolWidths]);
 
-  // Brief minimum splash visibility so the startup loading screen transitions smoothly
+  // Minimum splash visibility so the startup loading screen presents cleanly
   useEffect(() => {
-    const timer = window.setTimeout(() => setMinSplashDone(true), 3000);
+    const timer = window.setTimeout(() => setMinSplashDone(true), 2000);
     return () => clearTimeout(timer);
   }, []);
 
@@ -602,6 +603,7 @@ export default function App() {
       setActiveNotebookId(target.notebookId);
       setActiveSectionId(target.sectionId);
       setActivePageId(target.id);
+      setLastOpenedPageId(target.id);
       setViewport(resumeVp);
       setSelectedRefs([]);
       setPagesDrawerOpen(false);
@@ -618,6 +620,7 @@ export default function App() {
   // Return from writing canvas to Home Screen (flushing current viewport & autosave)
   const handleGoHome = useCallback(() => {
     if (activePageId) {
+      setLastOpenedPageId(activePageId);
       const currentVp = { ...viewportRef.current };
       const currentContent = contentsCache[activePageId];
       if (currentContent) {
@@ -1227,7 +1230,7 @@ export default function App() {
       notebookId: nb.id,
       sectionId: sec.id,
       ownerId: LOCAL_OWNER_ID,
-      title: 'Drawing',
+      title: 'Page 1',
       order: 0,
       pageMode: 'infinite',
       pageSize: 'A4',
@@ -1339,6 +1342,7 @@ export default function App() {
     setActiveNotebookId(nbId);
     setActiveSectionId(secId);
     setActivePageId(pg.id);
+    setLastOpenedPageId(pg.id);
     setViewport({ x: 0, y: 0, scale: 1 });
     setSelectedRefs([]);
     setActiveView('editor');
@@ -1498,14 +1502,27 @@ export default function App() {
   const handleCreatePage = (parentPageId?: string) => {
     if (!activeNotebookId || !activeSectionId) return;
     const now = Date.now();
-    const secPages = pages.filter((p) => p.sectionId === activeSectionId);
+    const secPages = pages.filter((p) => p.sectionId === activeSectionId && !p.deletedAt);
+    const rootSecPages = secPages.filter((p) => !p.parentPageId);
+    const usedPageNumbers = new Set(
+      rootSecPages
+        .map((p) => {
+          const match = /^Page\s+(\d+)$/i.exec(p.title.trim());
+          return match ? Number(match[1]) : null;
+        })
+        .filter((n): n is number => n !== null)
+    );
+    let nextPageNumber = rootSecPages.length + 1;
+    while (usedPageNumbers.has(nextPageNumber)) {
+      nextPageNumber += 1;
+    }
     const pg: PageMeta = {
       id: makeId('page'),
       notebookId: activeNotebookId,
       sectionId: activeSectionId,
       ownerId: LOCAL_OWNER_ID,
       parentPageId,
-      title: parentPageId ? 'Subpage' : `Sketch ${secPages.length + 1}`,
+      title: parentPageId ? 'Subpage' : `Page ${nextPageNumber}`,
       order: secPages.length,
       pageMode: 'infinite',
       pageSize: 'A4',
@@ -1520,6 +1537,7 @@ export default function App() {
     setPages((prev) => [...prev, pg]);
     setContentsCache((prev) => ({ ...prev, [pg.id]: empty }));
     setActivePageId(pg.id);
+    setLastOpenedPageId(pg.id);
     setSelectedRefs([]);
     persistPageContentLocal(empty, true);
   };
@@ -1810,6 +1828,11 @@ export default function App() {
 
   const showSplash = isLoadingData || !minSplashDone;
 
+  const currentOpenPage = useMemo(() => {
+    if (!lastOpenedPageId) return null;
+    return pages.find((p) => p.id === lastOpenedPageId && !p.deletedAt) || null;
+  }, [lastOpenedPageId, pages]);
+
   if (activeView === 'home') {
     return (
       <>
@@ -1820,6 +1843,15 @@ export default function App() {
             notebooks={notebooks}
             pages={pages}
             contentsCache={contentsCache}
+            currentOpenPage={currentOpenPage}
+            onResumeCurrentPage={() => {
+              if (!currentOpenPage) return;
+              if (activePageId === currentOpenPage.id) {
+                setActiveView('editor');
+              } else {
+                void openNoteInEditor(currentOpenPage.id);
+              }
+            }}
             onOpenPage={(pageId) => {
               void openNoteInEditor(pageId);
             }}

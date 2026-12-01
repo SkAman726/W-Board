@@ -380,7 +380,12 @@ function applySpatialCurveFairing(
       out.push(refined[i]);
     }
   }
-  out.push({ ...refined[refined.length - 1], x: lastPt.x, y: lastPt.y });
+  const finalTip = { ...refined[refined.length - 1], x: lastPt.x, y: lastPt.y };
+  if (out.length > 1 && Math.hypot(finalTip.x - out[out.length - 1].x, finalTip.y - out[out.length - 1].y) < keepStep * 0.45) {
+    out[out.length - 1] = finalTip;
+  } else {
+    out.push(finalTip);
+  }
   out[0] = { ...out[0], x: firstPt.x, y: firstPt.y };
 
   return out;
@@ -521,9 +526,9 @@ export class RealtimeStrokeStabilizer {
       t: pt.t,
     });
 
-    // Live spatial fairing on rawPoints so the live ink closely matches the silky finalized stroke
-    if (this.rawPoints.length >= 4) {
-      this.renderPoints = applySpatialCurveFairing(this.rawPoints, this.params, true);
+    // Live spatial fairing on stabilized streamPoints so slow pen tip never jitters with raw digitizer noise
+    if (this.streamPoints.length >= 4) {
+      this.renderPoints = applySpatialCurveFairing(this.streamPoints, this.params, true);
     } else {
       this.renderPoints = this.streamPoints;
     }

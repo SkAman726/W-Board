@@ -1,11 +1,13 @@
 {
-  "version": "1.2.35",
-  "title": "W Board 1.2.35",
+  "version": "1.2.4",
+  "title": "W Board 1.2.4",
   "summary": "Test",
   "features": [
-    "Comming Soon"
+    "Notebooks & Pages Drawer Animation Added",
+    "Left-Side Color Palette Flip",
+    "Return to Opened Note"
   ],
   "fixes": [
-    "Minor Visual Fixes"
+    "Slow-Writing Pen Tip Flicker Fix"
   ]
 }

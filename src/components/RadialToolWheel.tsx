@@ -317,6 +317,10 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   // Press-and-hold drag state for repositioning the radial wheel anywhere on canvas
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [wheelPos, setWheelPos] = useState<{ right: number; top: number }>(loadWheelPos);
+  const [parentSize, setParentSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
   const [isDraggingWheel, setIsDraggingWheel] = useState(false);
   const dragRef = useRef<{
     holdTimer: number | null;
@@ -348,6 +352,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
     const clampToParent = () => {
       const parent = rootRef.current?.offsetParent as HTMLElement | null;
       if (!parent) return;
+      setParentSize({ width: parent.clientWidth, height: parent.clientHeight });
       const maxRight = Math.max(8, parent.clientWidth - WHEEL_SIZE - 8);
       const maxTop = Math.max(8, parent.clientHeight - WHEEL_SIZE - 8);
       setWheelPos((prev) => ({
@@ -489,8 +494,22 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   const cy = W / 2;
   const rOut = 106;
   const rIn = 62;
-  const fanCx = 580 - cx;
+
+  // Detect whether the radial wheel sits on the left half or right half of the workspace.
+  // When on the left side, mirror the color palette fan, animation, card, and popovers downward to the RIGHT!
+  const parentEl = rootRef.current?.offsetParent as HTMLElement | null;
+  const workspaceW = parentEl?.clientWidth || parentSize.width;
+  const workspaceH = parentEl?.clientHeight || parentSize.height;
+  const wheelCenterX = workspaceW - wheelPos.right - WHEEL_SIZE / 2;
+  const isOnLeftSide = wheelCenterX < workspaceW / 2;
+  const openPopoverAbove = wheelPos.top > workspaceH - 340;
+
+  const fanCx = isOnLeftSide ? cx : 580 - cx;
   const fanCy = cy;
+  const fanBackingStart = isOnLeftSide ? 82 : 175;
+  const fanBackingEnd = isOnLeftSide ? 185 : 278;
+  const fanBaseStart = isOnLeftSide ? 85 : 178;
+  const fanInitRotate = isOnLeftSide ? -24 : 24;
 
   // 8 slots arranged clockwise from 140° (bottom-right-ish) around left & top to 50° (top-right):
   // Leaving 52°..138° on the right rim for Undo (52°..94°) and Redo (96°..138°)!
@@ -511,9 +530,6 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
 
   const isEraserActive = activeTool === 'stroke-eraser' || activeTool === 'partial-eraser';
   const displaySize = isEraserActive ? eraserSize : size;
-
-  const parentEl = rootRef.current?.offsetParent as HTMLElement | null;
-  const openPopoverAbove = parentEl ? wheelPos.top > parentEl.clientHeight - 340 : false;
 
   return (
     <div
@@ -541,23 +557,23 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           <div
             key="color-fan-container"
             onMouseDown={(e) => e.stopPropagation()}
-            className="absolute top-0 right-0 z-30 pointer-events-none"
+            className={`absolute top-0 ${isOnLeftSide ? 'left-0' : 'right-0'} z-30 pointer-events-none`}
             style={{ width: 580, height: 560 }}
           >
             {colorMode === 'copic' ? (
               <motion.svg
-                key="copic-arc"
+                key={isOnLeftSide ? 'copic-arc-right' : 'copic-arc-left'}
                 viewBox="0 0 580 560"
-                initial={{ opacity: 0, scale: 0.36, rotate: 24 }}
+                initial={{ opacity: 0, scale: 0.36, rotate: fanInitRotate }}
                 animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                exit={{ opacity: 0, scale: 0.36, rotate: 24 }}
+                exit={{ opacity: 0, scale: 0.36, rotate: fanInitRotate }}
                 transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.75 }}
                 style={{ transformOrigin: `${fanCx}px ${fanCy}px` }}
                 className="w-full h-full pointer-events-none drop-shadow-2xl"
               >
                 {/* Subtle translucent backing arc centered on the wheel hub */}
                 <path
-                  d={wedgePath(fanCx, fanCy, rOut + 6, 444, 175, 278)}
+                  d={wedgePath(fanCx, fanCy, rOut + 6, 444, fanBackingStart, fanBackingEnd)}
                   fill="rgba(16, 20, 28, 0.86)"
                   stroke="rgba(255,255,255,0.08)"
                   strokeWidth={1}
@@ -566,7 +582,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
 
                 {/* Inner Neutrals Ring (N4..N0, White, C8..C0, Black) */}
                 {COPIC_NEUTRALS.map((sw, idx) => {
-                  const startA = 178 + idx * 8.1;
+                  const startA = fanBaseStart + idx * 8.1;
                   const endA = startA + 7.4;
                   const midA = (startA + endA) / 2;
                   const labelPt = polarToCartesian(fanCx, fanCy, 248, midA);
@@ -601,7 +617,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
 
                 {/* Outer Concentric Hue Spokes (4 concentric shade bands × 10 hue families) */}
                 {COPIC_HUE_SPOKES.map((spoke, sIdx) => {
-                  const startA = 178 + sIdx * 9.8;
+                  const startA = fanBaseStart + sIdx * 9.8;
                   const endA = startA + 9.0;
                   const midA = (startA + endA) / 2;
                   return spoke.shades.map((sh, bandIdx) => {
@@ -642,11 +658,11 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
               /* HSL / RGB Compact Floating Picker Card nestled right next to the wheel */
               <motion.div
                 key="hsl-rgb-card"
-                initial={{ opacity: 0, scale: 0.9, x: 18 }}
+                initial={{ opacity: 0, scale: 0.9, x: isOnLeftSide ? -18 : 18 }}
                 animate={{ opacity: 1, scale: 1, x: 0 }}
-                exit={{ opacity: 0, scale: 0.9, x: 18 }}
+                exit={{ opacity: 0, scale: 0.9, x: isOnLeftSide ? -18 : 18 }}
                 transition={{ type: 'spring', stiffness: 440, damping: 30 }}
-                className="pointer-events-auto absolute top-2 right-[204px] w-72 bg-white/95 dark:bg-[#161B24]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-4"
+                className={`pointer-events-auto absolute top-2 ${isOnLeftSide ? 'left-[204px]' : 'right-[204px]'} w-72 bg-white/95 dark:bg-[#161B24]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-4`}
               >
                 <div className="flex items-center justify-between mb-3">
                   <span className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -674,11 +690,11 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
 
             {/* COPIC / HSL / RGB mode selector floating inside the arc gap */}
             <motion.div
-              initial={{ opacity: 0, scale: 0.85, x: 12 }}
+              initial={{ opacity: 0, scale: 0.85, x: isOnLeftSide ? -12 : 12 }}
               animate={{ opacity: 1, scale: 1, x: 0 }}
-              exit={{ opacity: 0, scale: 0.85, x: 12 }}
+              exit={{ opacity: 0, scale: 0.85, x: isOnLeftSide ? -12 : 12 }}
               transition={{ duration: 0.18, delay: 0.04 }}
-              className="pointer-events-auto absolute top-[128px] right-[204px] flex flex-col items-end gap-1.5"
+              className={`pointer-events-auto absolute top-[128px] ${isOnLeftSide ? 'left-[204px] items-start' : 'right-[204px] items-end'} flex flex-col gap-1.5`}
             >
               {(['copic', 'hsl', 'rgb'] as const).map((m) => (
                 <button
@@ -705,7 +721,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           <div className="fixed inset-0 z-20" onMouseDown={() => setActivePopover(null)} />
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className={`absolute ${openPopoverAbove ? 'bottom-[200px]' : 'top-[200px]'} right-0 z-40 w-60 bg-white/95 dark:bg-[#171C26]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs`}
+            className={`absolute ${openPopoverAbove ? 'bottom-[200px]' : 'top-[200px]'} ${isOnLeftSide ? 'left-0' : 'right-0'} z-40 w-60 bg-white/95 dark:bg-[#171C26]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs`}
           >
             {activePopover === 'width' ? (
               <div className="space-y-2.5">

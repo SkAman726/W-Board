@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
   ChevronRight,
@@ -107,8 +108,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   } | null>(null);
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
 
-  if (!open) return null;
-
   const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
   const wsNotebooks = notebooks
     .filter((n) => n.workspaceId === activeWorkspaceId)
@@ -150,45 +149,72 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {/* Backdrop overlay */}
-      <div
-        className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]"
-        onMouseDown={onClose}
-      />
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            key="sidebar-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]"
+            onMouseDown={onClose}
+          />
+        )}
+      </AnimatePresence>
 
-      <aside className="fixed inset-y-0 left-0 w-[284px] max-w-[85vw] h-full flex flex-col bg-white dark:bg-[#141820] border-r border-slate-200 dark:border-[#252C3A] shadow-2xl select-none z-50">
-        {/* Drawer Header */}
-        <div className="h-10 px-3 flex items-center justify-between border-b border-slate-200 dark:border-[#242B38] shrink-0">
-          <span className="font-display text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
-            Pages &amp; Notebooks
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close drawer"
-            className="p-1 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#222936] transition-colors"
+      {/* Sliding Drawer */}
+      <AnimatePresence>
+        {open && (
+          <motion.aside
+            key="sidebar-drawer"
+            initial={{ x: '-100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '-100%' }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-y-0 left-0 w-[284px] max-w-[85vw] h-full flex flex-col bg-white dark:bg-[#141820] border-r border-slate-200 dark:border-[#252C3A] shadow-2xl select-none z-50"
           >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+            {/* Drawer Header */}
+            <div className="h-10 px-3 flex items-center justify-between border-b border-slate-200 dark:border-[#242B38] shrink-0">
+              <span className="font-display text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
+                Pages &amp; Notebooks
+              </span>
+              <button
+                type="button"
+                onClick={onClose}
+                title="Close drawer"
+                className="p-1 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#222936] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-        {/* Workspace Switcher */}
-        <div className="p-3 border-b border-slate-200 dark:border-[#252B3B] relative">
-        <button
-          type="button"
-          onClick={() => setWsDropdownOpen((v) => !v)}
-          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-[#1A1F2B] hover:bg-slate-100 dark:hover:bg-[#222838] transition-colors text-left"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="font-display text-sm font-semibold truncate text-slate-900 dark:text-slate-100">
-              {activeWs?.name || 'Workspace'}
-            </span>
-          </div>
-          <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-        </button>
+            {/* Workspace Switcher */}
+            <div className="p-3 border-b border-slate-200 dark:border-[#252B3B] relative">
+            <button
+              type="button"
+              onClick={() => setWsDropdownOpen((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-[#1A1F2B] hover:bg-slate-100 dark:hover:bg-[#222838] transition-colors text-left"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="font-display text-sm font-semibold truncate text-slate-900 dark:text-slate-100">
+                  {activeWs?.name || 'Workspace'}
+                </span>
+              </div>
+              <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${wsDropdownOpen ? 'rotate-180' : ''}`} />
+            </button>
 
-        {wsDropdownOpen && (
-          <div className="absolute left-3 right-3 top-14 bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] rounded-lg shadow-xl p-2 z-40 space-y-1.5">
+            <AnimatePresence>
+              {wsDropdownOpen && (
+                <motion.div
+                  key="ws-dropdown"
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                  transition={{ duration: 0.15, ease: 'easeOut' }}
+                  className="absolute left-3 right-3 top-14 bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] rounded-lg shadow-xl p-2 z-40 space-y-1.5"
+                >
             <div className="px-2 py-1 text-xs font-medium text-slate-500 dark:text-slate-400">
               Workspaces
             </div>
@@ -270,8 +296,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 Add
               </button>
             </div>
-          </div>
-        )}
+              </motion.div>
+            )}
+            </AnimatePresence>
       </div>
 
       {/* Scrollable Hierarchy Tree */}
@@ -904,7 +931,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             New Page
           </button>
         </div>
-      </aside>
+      </motion.aside>
+        )}
+      </AnimatePresence>
     </>
   );
 };

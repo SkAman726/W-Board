@@ -331,6 +331,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   const laserTrailsRef = useRef<LaserTrail[]>([]);
   const activeLaserRef = useRef<LaserTrail | null>(null);
   const cursorWorldRef = useRef<{ x: number; y: number } | null>(null);
+  const lastInkScreenPosRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const lastPenTimeRef = useRef<number>(0);
   const inkPresenterRef = useRef<DelegatedInkTrailPresenterLike | null>(null);
   const bgCtxRef = useRef<CanvasRenderingContext2D | null>(null);
@@ -1371,6 +1372,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       onSelectionChange([]);
       snappedShapePreviewRef.current = null;
       holdAnchorRef.current = { x: world.x, y: world.y };
+      lastInkScreenPosRef.current = { x: e.clientX, y: e.clientY, t: now };
 
       // Only use real hardware stylus pressure when enabled AND actual pen input is detected.
       // Never synthesize fake pressure on mouse or non-pressure devices.
@@ -1697,14 +1699,26 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         });
       }
 
-      // Windows Ink: feed OS-composited Delegated Ink Trail for near-zero stylus lag
-      // (skip at 100% straight-line mode so raw cursor trail doesn't disagree with the straight line)
+      // Measure instantaneous screen-space pointer velocity.
+      // Slow writing needs rock-solid tip rendering without OS delegated trail overlap or erratic prediction.
+      const prevInkPos = lastInkScreenPosRef.current;
+      const moveScreenDx = prevInkPos ? e.clientX - prevInkPos.x : 0;
+      const moveScreenDy = prevInkPos ? e.clientY - prevInkPos.y : 0;
+      const moveScreenDist = Math.hypot(moveScreenDx, moveScreenDy);
+      const moveDtMs = prevInkPos ? Math.max(1, now - prevInkPos.t) : 16;
+      const screenSpeedPxPerSec = (moveScreenDist / moveDtMs) * 1000;
+      lastInkScreenPosRef.current = { x: e.clientX, y: e.clientY, t: now };
+
+      // Windows Ink: feed OS-composited Delegated Ink Trail ONLY during genuinely fast sweeps.
+      // At slow writing speeds, the OS fixed-diameter hardware trail flashes on top of the canvas tip every frame!
       const strokeSmoothness = stroke.smoothness ?? 0;
       if (
         inkPresenterRef.current &&
         stroke.tool !== 'highlighter' &&
         strokeSmoothness < 100 &&
-        !snappedShapePreviewRef.current
+        !snappedShapePreviewRef.current &&
+        moveScreenDist >= 6 &&
+        screenSpeedPxPerSec >= 340
       ) {
         try {
           inkPresenterRef.current.updateInkTrailStartPoint(e.nativeEvent, {
@@ -1716,18 +1730,34 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         }
       }
 
-      // Capture transient predicted stylus points for instant visual lead (1%-99% stabilized mode only)
+      // Capture transient predicted stylus points ONLY during fast, coherent movement
+      // (during slow writing, OS linear extrapolation jitters back & forth and flickers the pen tip!)
+      const isFastCoherentMotion = moveScreenDist >= 5 && screenSpeedPxPerSec >= 280;
       const predictedEvts =
-        strokeSmoothness > 0 && strokeSmoothness < 100
+        isFastCoherentMotion && strokeSmoothness > 0 && strokeSmoothness < 100
           ? (
               e.nativeEvent as PointerEvent & { getPredictedEvents?: () => PointerEvent[] }
             ).getPredictedEvents?.()
           : undefined;
       if (predictedEvts && predictedEvts.length > 0 && !snappedShapePreviewRef.current) {
         const lastPt = stroke.points[stroke.points.length - 1];
-        predictedPointsRef.current = predictedEvts.slice(0, 2).map((pe) => {
+        const scale = Math.max(0.1, viewportRef.current.scale);
+        const minPredWorld = 1.8 / scale;
+        const maxPredWorld = 18 / scale;
+        const moveUnitX = moveScreenDist > 0 ? moveScreenDx / moveScreenDist : 0;
+        const moveUnitY = moveScreenDist > 0 ? moveScreenDy / moveScreenDist : 0;
+        const filteredPred: StrokePoint[] = [];
+
+        for (const pe of predictedEvts.slice(0, 2)) {
           const pw = screenToWorld(pe.clientX, pe.clientY);
-          return {
+          const pdx = pw.x - lastPt.x;
+          const pdy = pw.y - lastPt.y;
+          const pDist = Math.hypot(pdx, pdy);
+          if (pDist < minPredWorld || pDist > maxPredWorld) continue;
+          // Ensure predicted point continues forward rather than oscillating backward/sideways
+          const dot = (pdx / pDist) * moveUnitX + (pdy / pDist) * moveUnitY;
+          if (dot < 0.45) continue;
+          filteredPred.push({
             x: pw.x,
             y: pw.y,
             p:
@@ -1737,8 +1767,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
             tx: pe.tiltX || lastPt.tx,
             ty: pe.tiltY || lastPt.ty,
             t: Date.now(),
-          };
-        });
+          });
+        }
+        predictedPointsRef.current = filteredPred;
       } else {
         predictedPointsRef.current = [];
       }
@@ -1785,6 +1816,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     clearHoldTimer();
     holdAnchorRef.current = null;
     predictedPointsRef.current = [];
+    lastInkScreenPosRef.current = null;
 
     if (panStateRef.current) {
       panStateRef.current = null;

@@ -1,7 +1,7 @@
 {
   "name": "W-Board",
   "private": true,
-  "version": "1.2.35",
+  "version": "1.2.4",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

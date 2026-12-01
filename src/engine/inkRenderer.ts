@@ -158,9 +158,11 @@ function dedupeRenderPoints(pts: StrokePoint[], minSpacing: number): StrokePoint
   const end = pts[pts.length - 1];
   const edx = end.x - last.x;
   const edy = end.y - last.y;
-  if (edx * edx + edy * edy > 1e-4) {
-    out.push(end);
-  } else if (out.length === 1) {
+  const endDistSq = edx * edx + edy * edy;
+  const mergeTipSq = Math.max(1e-4, minSq * 0.16);
+  if (out.length === 1) {
+    if (endDistSq > 1e-4) out.push(end);
+  } else if (endDistSq >= mergeTipSq) {
     out.push(end);
   } else {
     out[out.length - 1] = end;
@@ -496,8 +498,11 @@ export function drawStroke(
   }
   const smoothRadii = new Array<number>(renderPts.length);
   for (let i = 0; i < renderPts.length; i++) {
-    if (i === 0 || i === renderPts.length - 1) {
+    if (i === 0) {
       smoothRadii[i] = rawRadii[i];
+    } else if (i === renderPts.length - 1) {
+      // Smooth the live tip radius lightly against the previous point so slow pressure jitter doesn't pulse the tip
+      smoothRadii[i] = 0.35 * rawRadii[i - 1] + 0.65 * rawRadii[i];
     } else {
       smoothRadii[i] = 0.25 * rawRadii[i - 1] + 0.5 * rawRadii[i] + 0.25 * rawRadii[i + 1];
     }
@@ -519,6 +524,18 @@ export function drawStroke(
     if (i > 0 && i < renderPts.length - 1) {
       tx = 0.25 * rawTangents[i - 1].dx + 0.5 * tx + 0.25 * rawTangents[i + 1].dx;
       ty = 0.25 * rawTangents[i - 1].dy + 0.5 * ty + 0.25 * rawTangents[i + 1].dy;
+      const tLen = Math.hypot(tx, ty);
+      if (tLen > 1e-4) {
+        tx /= tLen;
+        ty /= tLen;
+      } else {
+        tx = rawTangents[i].dx;
+        ty = rawTangents[i].dy;
+      }
+    } else if (i === renderPts.length - 1 && i > 0) {
+      // Damp the end-cap tangent slightly against the preceding tangent so slow tip micro-deltas never snap cap orientation
+      tx = 0.35 * rawTangents[i - 1].dx + 0.65 * tx;
+      ty = 0.35 * rawTangents[i - 1].dy + 0.65 * ty;
       const tLen = Math.hypot(tx, ty);
       if (tLen > 1e-4) {
         tx /= tLen;

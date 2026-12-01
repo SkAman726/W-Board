@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -40,6 +41,8 @@ interface HomeScreenProps {
   onRestorePage: (pageId: string) => void;
   onPermanentDeletePage: (pageId: string) => void;
   onEmptyTrash: () => void;
+  currentOpenPage?: PageMeta | null;
+  onResumeCurrentPage?: () => void;
 }
 
 function formatShortDate(ts: number): string {
@@ -192,6 +195,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onRestorePage,
   onPermanentDeletePage,
   onEmptyTrash,
+  currentOpenPage,
+  onResumeCurrentPage,
 }) => {
   const [nav, setNav] = useState<HomeNavSelection>({ kind: 'all' });
   const [deviceOpen, setDeviceOpen] = useState(true);
@@ -340,6 +345,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <span className="font-display font-semibold">W Board</span>
           </button>
         </div>
+
+        {currentOpenPage && onResumeCurrentPage && (
+          <button
+            type="button"
+            onClick={onResumeCurrentPage}
+            title={`Return to ${currentOpenPage.title}`}
+            className="h-8 px-3 rounded-lg flex items-center gap-2 text-xs font-medium bg-blue-600/10 dark:bg-blue-500/15 hover:bg-blue-600/20 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-500/25 transition-colors whitespace-nowrap shrink-0 max-w-[260px]"
+          >
+            <span className="truncate">Back to {currentOpenPage.title}</span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+          </button>
+        )}
       </header>
 
       {/* Main Split Workspace: Left Sidebar + Gallery */}
