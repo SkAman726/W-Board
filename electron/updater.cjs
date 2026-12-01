@@ -85,13 +85,14 @@ function resolveActivePaths(app, appRoot) {
   const active = readActiveMeta(app);
 
   if (active && compareSemver(active.version, baseVersion) > 0) {
-    const otaServer =
-      active.serverEntry && fs.existsSync(active.serverEntry) ? active.serverEntry : defaultServer;
+    // Always run the installed server entrypoint right next to appRoot/node_modules
+    // so Node ESM package resolution (express, dotenv) never fails with ERR_MODULE_NOT_FOUND,
+    // while DIST_DIR serves the newly downloaded OTA frontend bundle.
     return {
       version: active.version,
       baseVersion,
       distDir: active.distDir,
-      serverEntry: otaServer,
+      serverEntry: defaultServer,
       isOta: true,
     };
   }

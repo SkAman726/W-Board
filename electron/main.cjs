@@ -1,4 +1,6 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
+const crypto = require('crypto');
+const net = require('net');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -21,24 +23,70 @@ if (forceSoftware) {
 
 let mainWindow = null;
 let serverProc = null;
-const LOCAL_PORT = Number(process.env.NOTEFLOW_PORT) || 34817;
+const PREFERRED_PORT = Number(process.env.NOTEFLOW_PORT) || 34817;
 
 function getAppRoot() {
   return app.isPackaged ? app.getAppPath() : path.resolve(__dirname, '..');
 }
 
-function waitForServer(url, timeoutMs = 12000) {
+function isPortAvailable(port) {
+  return new Promise((resolve) => {
+    const tester = net.createServer();
+    tester.once('error', () => resolve(false));
+    tester.once('listening', () => {
+      tester.close(() => resolve(true));
+    });
+    tester.listen(port, '127.0.0.1');
+  });
+}
+
+function findAvailablePort(preferredPort) {
+  return isPortAvailable(preferredPort).then((free) => {
+    if (free) return preferredPort;
+    return new Promise((resolve, reject) => {
+      const srv = net.createServer();
+      srv.once('error', reject);
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        const chosen = typeof addr === 'object' && addr ? addr.port : preferredPort + 1;
+        srv.close(() => resolve(chosen));
+      });
+    });
+  });
+}
+
+function waitForServer(url, expectedBootToken, proc, timeoutMs = 12000) {
   const start = Date.now();
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve();
+    };
+
+    if (proc) {
+      proc.once('exit', (code) => {
+        done(new Error(`Local storage server exited prematurely with code ${code}.`));
+      });
+    }
+
     const attempt = async () => {
+      if (settled) return;
       try {
-        const res = await fetch(`${url}/api/health`);
-        if (res.ok) return resolve();
+        const res = await fetch(`${url}/api/health`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (!expectedBootToken || !data.bootToken || data.bootToken === expectedBootToken) {
+            return done();
+          }
+        }
       } catch {
         // server still starting
       }
       if (Date.now() - start > timeoutMs) {
-        return reject(new Error('Local storage server failed to start in time.'));
+        return done(new Error('Local storage server failed to start in time.'));
       }
       setTimeout(attempt, 160);
     };
@@ -46,26 +94,31 @@ function waitForServer(url, timeoutMs = 12000) {
   });
 }
 
-function spawnPackagedServer(appRoot, dataDir, distDir, serverEntry) {
+async function spawnPackagedServer(appRoot, dataDir, distDir, serverEntry) {
+  const port = await findAvailablePort(PREFERRED_PORT);
+  const bootToken = crypto.randomUUID();
   const env = {
     ...process.env,
     NODE_ENV: 'production',
-    PORT: String(LOCAL_PORT),
+    PORT: String(port),
     BIND_HOST: '127.0.0.1',
     DATA_DIR: dataDir,
     DIST_DIR: distDir,
+    WBOARD_BOOT_TOKEN: bootToken,
     ELECTRON_RUN_AS_NODE: '1',
   };
 
-  serverProc = spawn(process.execPath, [serverEntry], {
+  const proc = spawn(process.execPath, [serverEntry], {
     cwd: appRoot,
     env,
     stdio: 'ignore',
     windowsHide: true,
   });
+  serverProc = proc;
 
-  const url = `http://127.0.0.1:${LOCAL_PORT}`;
-  return waitForServer(url).then(() => url);
+  const url = `http://127.0.0.1:${port}`;
+  await waitForServer(url, bootToken, proc);
+  return url;
 }
 
 async function startLocalServer() {
@@ -86,14 +139,7 @@ async function startLocalServer() {
     // Safety rollback: if an OTA bundle fails to start cleanly, revert to bundled app
     if (active.isOta) {
       console.error('OTA bundle failed to boot, rolling back to bundled version:', err);
-      if (serverProc) {
-        try {
-          serverProc.kill();
-        } catch {
-          // ignore
-        }
-        serverProc = null;
-      }
+      await stopLocalServer();
       updater.rollbackOta(app);
       return await spawnPackagedServer(
         appRoot,
@@ -137,7 +183,7 @@ function stopLocalServer() {
         }
       }
       setTimeout(finish, 200);
-    }, 1500);
+    }, 1000);
 
     proc.once('exit', () => {
       clearTimeout(timer);
@@ -157,7 +203,7 @@ async function restartAppWithOtaUpdate() {
   try {
     await stopLocalServer();
     // Brief pause so Windows releases the localhost port cleanly
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 300));
     const serverUrl = await startLocalServer();
     if (mainWindow && !mainWindow.isDestroyed()) {
       try {
@@ -165,7 +211,7 @@ async function restartAppWithOtaUpdate() {
       } catch {
         // ignore cache clear errors
       }
-      await mainWindow.loadURL(serverUrl);
+      await mainWindow.loadURL(`${serverUrl}/?ota=${Date.now()}`);
       if (!mainWindow.isVisible()) {
         mainWindow.show();
       }

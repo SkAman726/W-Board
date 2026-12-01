@@ -28,7 +28,12 @@ async function startServer() {
 
   // Health & local storage status
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, mode: 'offline-local-sqlite' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      mode: 'offline-local-sqlite',
+      bootToken: process.env.WBOARD_BOOT_TOKEN || '',
+    });
   });
 
   // --- App Version & Over-The-Air Update Manifest Check ---
@@ -399,8 +404,17 @@ async function startServer() {
     const distDir = process.env.DIST_DIR
       ? path.resolve(process.env.DIST_DIR)
       : path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
