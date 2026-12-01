@@ -170,6 +170,61 @@ function dedupeRenderPoints(pts: StrokePoint[], minSpacing: number): StrokePoint
   return out;
 }
 
+// Eliminate 1px integer pointer-quantization staircasing at 100% zoom while preserving
+// exact handwriting geometry: merges sub-threshold pixel steps and applies a strictly
+// clamped sub-pixel fairing pass (max displacement <= ~0.75 world px) so edges at 100%
+// zoom render as clean and smooth as strokes drawn at 500% zoom.
+function dequantizeRenderPoints(pts: StrokePoint[], minSpacing: number): StrokePoint[] {
+  const deduped = dedupeRenderPoints(pts, minSpacing);
+  const n = deduped.length;
+  if (n < 3) return deduped;
+
+  const maxShift = Math.min(0.85, Math.max(0.45, minSpacing * 0.36));
+  const xs = new Float64Array(n);
+  const ys = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    xs[i] = deduped[i].x;
+    ys[i] = deduped[i].y;
+  }
+
+  const nextX = new Float64Array(n);
+  const nextY = new Float64Array(n);
+  nextX[0] = xs[0];
+  nextY[0] = ys[0];
+  nextX[n - 1] = xs[n - 1];
+  nextY[n - 1] = ys[n - 1];
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 1; i < n - 1; i++) {
+      let sx = 0.25 * xs[i - 1] + 0.5 * xs[i] + 0.25 * xs[i + 1];
+      let sy = 0.25 * ys[i - 1] + 0.5 * ys[i] + 0.25 * ys[i + 1];
+      const ox = deduped[i].x;
+      const oy = deduped[i].y;
+      const dx = sx - ox;
+      const dy = sy - oy;
+      const shift = Math.hypot(dx, dy);
+      if (shift > maxShift) {
+        const ratio = maxShift / shift;
+        sx = ox + dx * ratio;
+        sy = oy + dy * ratio;
+      }
+      nextX[i] = sx;
+      nextY[i] = sy;
+    }
+    xs.set(nextX);
+    ys.set(nextY);
+  }
+
+  const smoothed: StrokePoint[] = new Array(n);
+  smoothed[0] = deduped[0];
+  for (let i = 1; i < n - 1; i++) {
+    const src = deduped[i];
+    smoothed[i] = { ...src, x: xs[i], y: ys[i] };
+  }
+  smoothed[n - 1] = deduped[n - 1];
+  return smoothed;
+}
+
 // Compute a stable unit tangent at index i over an arc-length window so closely spaced
 // slow-writing points never produce quantized 0°/45°/90° jagged ribbon normals.
 function computeWindowTangent(
@@ -297,7 +352,8 @@ export function drawStroke(
         ctx.restore();
         return;
       }
-      const renderPts = dedupeRenderPoints(pts, 1.1);
+      const hlSpacing = Math.max(1.6, Math.min(3.8, stroke.size * 0.2));
+      const renderPts = dequantizeRenderPoints(pts, hlSpacing);
       const p2d = new Path2D();
       p2d.moveTo(renderPts[0].x, renderPts[0].y);
       if (renderPts.length === 2) {
@@ -324,7 +380,8 @@ export function drawStroke(
       return;
     }
 
-    const renderPts = dedupeRenderPoints(pts, 1.1);
+    const hlSpacing = Math.max(1.6, Math.min(3.8, stroke.size * 0.2));
+    const renderPts = dequantizeRenderPoints(pts, hlSpacing);
     ctx.beginPath();
     ctx.moveTo(renderPts[0].x, renderPts[0].y);
     if (renderPts.length === 2) {
@@ -385,7 +442,7 @@ export function drawStroke(
   }
 
   const usePressure = isStrokePressureActive(stroke);
-  const isRawMode = stroke.smoothness === 0;
+  const strokeDeqSpacing = Math.max(1.25, Math.min(3.2, stroke.size * 0.45));
 
   // Fast GPU-accelerated constant-width path (Pressure OFF on Pen / Brush / Smooth Pencil)
   // Cached in Path2D WeakMap so scrolling/panning/zooming does zero geometry recomputation.
@@ -411,7 +468,7 @@ export function drawStroke(
         return;
       }
 
-      const renderPts = dedupeRenderPoints(pts, isRawMode ? 0.75 : 1.15);
+      const renderPts = dequantizeRenderPoints(pts, strokeDeqSpacing);
       const p2d = new Path2D();
       p2d.moveTo(renderPts[0].x, renderPts[0].y);
       if (renderPts.length === 2) {
@@ -438,7 +495,7 @@ export function drawStroke(
       return;
     }
 
-    const renderPts = dedupeRenderPoints(pts, isRawMode ? 0.75 : 1.15);
+    const renderPts = dequantizeRenderPoints(pts, strokeDeqSpacing);
     ctx.beginPath();
     ctx.moveTo(renderPts[0].x, renderPts[0].y);
     if (renderPts.length === 2) {
@@ -476,9 +533,9 @@ export function drawStroke(
     }
   }
 
-  // Deduplicate tightly clustered slow-writing samples first so ribbon edges stay silky-smooth.
-  const minRibbonSpacing = Math.max(1.15, Math.min(2.4, stroke.size * 0.22));
-  const renderPts = dedupeRenderPoints(pts, minRibbonSpacing);
+  // Dequantize integer-grid steps so ribbon edges at 100% zoom are as smooth as 500% zoom.
+  const minRibbonSpacing = Math.max(1.4, Math.min(3.2, stroke.size * 0.38));
+  const renderPts = dequantizeRenderPoints(pts, minRibbonSpacing);
   const renderStroke = renderPts === pts ? stroke : { ...stroke, points: renderPts };
 
   if (renderPts.length === 1) {
@@ -509,7 +566,7 @@ export function drawStroke(
   }
 
   // Compute arc-length windowed tangents and smooth consecutive unit vectors to prevent normal flipping
-  const tangentWindow = Math.max(3.5, stroke.size * 0.9);
+  const tangentWindow = Math.max(4.5, stroke.size * 1.1);
   const rawTangents = new Array<{ dx: number; dy: number }>(renderPts.length);
   for (let i = 0; i < renderPts.length; i++) {
     rawTangents[i] = computeWindowTangent(renderPts, i, tangentWindow);
@@ -553,6 +610,24 @@ export function drawStroke(
 
     leftEdge[i] = { x: curr.x + nx * r, y: curr.y + ny * r };
     rightEdge[i] = { x: curr.x - nx * r, y: curr.y - ny * r };
+  }
+
+  // Light 1-pass edge fairing on interior ribbon boundary points so curved outer borders stay crisp
+  if (renderPts.length >= 4) {
+    const smoothLeftX = new Float64Array(renderPts.length);
+    const smoothLeftY = new Float64Array(renderPts.length);
+    const smoothRightX = new Float64Array(renderPts.length);
+    const smoothRightY = new Float64Array(renderPts.length);
+    for (let i = 1; i < renderPts.length - 1; i++) {
+      smoothLeftX[i] = 0.25 * leftEdge[i - 1].x + 0.5 * leftEdge[i].x + 0.25 * leftEdge[i + 1].x;
+      smoothLeftY[i] = 0.25 * leftEdge[i - 1].y + 0.5 * leftEdge[i].y + 0.25 * leftEdge[i + 1].y;
+      smoothRightX[i] = 0.25 * rightEdge[i - 1].x + 0.5 * rightEdge[i].x + 0.25 * rightEdge[i + 1].x;
+      smoothRightY[i] = 0.25 * rightEdge[i - 1].y + 0.5 * rightEdge[i].y + 0.25 * rightEdge[i + 1].y;
+    }
+    for (let i = 1; i < renderPts.length - 1; i++) {
+      leftEdge[i] = { x: smoothLeftX[i], y: smoothLeftY[i] };
+      rightEdge[i] = { x: smoothRightX[i], y: smoothRightY[i] };
+    }
   }
 
   const buildRibbonInto = (target: Path2D | CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) => {
@@ -831,9 +906,9 @@ export function drawPaperBackground(
   canvasHeight: number,
   appTheme: 'dark' | 'light'
 ) {
-  const bg = page.backgroundColor || (appTheme === 'dark' ? '#1C2126' : '#FFFFFF');
+  const bg = page.backgroundColor || (appTheme === 'dark' ? '#1A221F' : '#F5F0E6');
   const lightPaper = isLightColor(bg);
-  const patternColor = lightPaper ? 'rgba(15, 23, 42, 0.11)' : 'rgba(226, 232, 240, 0.11)';
+  const patternColor = lightPaper ? 'rgba(30, 59, 47, 0.11)' : 'rgba(245, 240, 230, 0.09)';
 
   // Full-bleed infinite sketchpad background
   ctx.save();

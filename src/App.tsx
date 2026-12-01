@@ -1236,7 +1236,7 @@ export default function App() {
       pageSize: 'A4',
       orientation: 'portrait',
       paperStyle: 'ruled',
-      backgroundColor: prefs.theme === 'dark' ? '#1C2126' : '#FFFFFF',
+      backgroundColor: prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6',
       templateId: 'none',
       createdAt: now,
       updatedAt: now,
@@ -1262,7 +1262,7 @@ export default function App() {
       workspaceId: activeWorkspaceId || workspaces[0]?.id || 'ws-studio-default',
       ownerId: LOCAL_OWNER_ID,
       name,
-      color: '#3B82F6',
+      color: '#7F8C6A',
       icon: '📓',
       order: notebooks.length,
       shareRole: 'none',
@@ -1274,7 +1274,7 @@ export default function App() {
       notebookId: nb.id,
       ownerId: LOCAL_OWNER_ID,
       name: 'Notes',
-      color: '#3B82F6',
+      color: '#7F8C6A',
       icon: '📐',
       order: 0,
       createdAt: now,
@@ -1299,7 +1299,7 @@ export default function App() {
         notebookId: nbId,
         ownerId: LOCAL_OWNER_ID,
         name: 'Notes',
-        color: '#3B82F6',
+        color: '#7F8C6A',
         icon: '📐',
         order: 0,
         createdAt: now,
@@ -1322,7 +1322,7 @@ export default function App() {
       pageSize: 'A4',
       orientation: 'portrait',
       paperStyle: 'ruled',
-      backgroundColor: prefs.theme === 'dark' ? '#1C2126' : '#FFFFFF',
+      backgroundColor: prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6',
       templateId: 'none',
       lastViewport: { x: 0, y: 0, scale: 1 },
       lastOpenedAt: now,
@@ -1528,7 +1528,7 @@ export default function App() {
       pageSize: 'A4',
       orientation: 'portrait',
       paperStyle: activePage?.paperStyle || 'ruled',
-      backgroundColor: activePage?.backgroundColor || (prefs.theme === 'dark' ? '#1C2126' : '#FFFFFF'),
+      backgroundColor: activePage?.backgroundColor || (prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6'),
       templateId: 'none',
       createdAt: now,
       updatedAt: now,
@@ -1614,18 +1614,18 @@ export default function App() {
     setPrefs((prev) => ({ ...prev, theme: nextTheme }));
     // Smoothly adapt default ink & default paper contrast when flipping Light/Dark mode
     if (nextTheme === 'light') {
-      if (color.toUpperCase() === '#F5F4EE' || color.toUpperCase() === '#F1F5F9') {
-        setColor('#0F172A');
+      if (['#F5F0E6', '#F5F4EE', '#F1F5F9'].includes(color.toUpperCase())) {
+        setColor('#1A2420');
       }
-      if (activePage && ['#1C2126', '#13171D', '#0E1117'].includes(activePage.backgroundColor.toUpperCase())) {
-        handleUpdatePaper({ backgroundColor: '#FFFFFF' });
+      if (activePage && ['#1A221F', '#141918', '#121716', '#1C2126', '#13171D', '#0E1117'].includes(activePage.backgroundColor.toUpperCase())) {
+        handleUpdatePaper({ backgroundColor: '#F5F0E6' });
       }
     } else {
-      if (color.toUpperCase() === '#0F172A' || color.toUpperCase() === '#0F1115') {
-        setColor('#F5F4EE');
+      if (['#1A2420', '#0F172A', '#0F1115'].includes(color.toUpperCase())) {
+        setColor('#F5F0E6');
       }
-      if (activePage && ['#FFFFFF', '#FAF8F5', '#F4F6F9'].includes(activePage.backgroundColor.toUpperCase())) {
-        handleUpdatePaper({ backgroundColor: '#1C2126' });
+      if (activePage && ['#F5F0E6', '#FFFFFF', '#FAF8F5', '#F4F6F9'].includes(activePage.backgroundColor.toUpperCase())) {
+        handleUpdatePaper({ backgroundColor: '#1A221F' });
       }
     }
   };
@@ -1913,7 +1913,7 @@ export default function App() {
         )}
 
         {toast && (
-          <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-lg bg-slate-900/90 dark:bg-[#141820]/95 text-white text-xs font-medium border border-white/10 shadow-xl">
+          <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-lg bg-[#1E3B2F] dark:bg-[#1E2824]/95 text-[#F5F0E6] text-xs font-medium border border-[#344840] shadow-xl">
             {toast}
           </div>
         )}
@@ -1922,7 +1922,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-white dark:bg-[#1C2126] text-slate-900 dark:text-slate-100">
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#F5F0E6] dark:bg-[#141918] text-[#1A2420] dark:text-[#F5F0E6]">
       {/* Hidden Image File Picker */}
       <input
         ref={fileInputRef}
@@ -1982,12 +1982,40 @@ export default function App() {
           handleSelectTool('shape');
         }}
         onTriggerImageUpload={() => fileInputRef.current?.click()}
+        onSelectZoom={(nextScale) => {
+          if (zoomLocked) {
+            notify('Zoom is locked');
+            return;
+          }
+          const clamped = Math.max(0.15, Math.min(5, nextScale));
+          setViewport((vp) => {
+            const cx = window.innerWidth / 2;
+            const cy = Math.max(200, (window.innerHeight - 40) / 2);
+            const worldX = (cx - vp.x) / vp.scale;
+            const worldY = (cy - vp.y) / vp.scale;
+            return {
+              scale: clamped,
+              x: cx - worldX * clamped,
+              y: cy - worldY * clamped,
+            };
+          });
+        }}
         onZoomReset={() => {
           if (zoomLocked) {
             notify('Zoom is locked');
             return;
           }
-          setViewport((vp) => ({ ...vp, scale: 1 }));
+          setViewport((vp) => {
+            const cx = window.innerWidth / 2;
+            const cy = Math.max(200, (window.innerHeight - 40) / 2);
+            const worldX = (cx - vp.x) / vp.scale;
+            const worldY = (cy - vp.y) / vp.scale;
+            return {
+              scale: 1,
+              x: cx - worldX,
+              y: cy - worldY,
+            };
+          });
         }}
         onToggleZoomLock={() => {
           setZoomLocked((prev) => {
@@ -2019,18 +2047,18 @@ export default function App() {
       {/* FULL-BLEED INFINITE SKETCHPAD CANVAS + FLOATING TOP-RIGHT RADIAL TOOL & COLOR WHEEL */}
       <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden">
         {isLoadingData ? (
-          <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+          <div className="flex-1 flex items-center justify-center text-xs text-[#7F8C6A]">
             Loading W Board...
           </div>
         ) : !activePage ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+            <h2 className="text-base font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
               No page open
             </h2>
             <button
               type="button"
               onClick={() => (activeSectionId ? handleCreatePage() : setPagesDrawerOpen(true))}
-              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors"
+              className="px-4 py-2 rounded-lg bg-[#1E3B2F] dark:bg-[#C8B48A] hover:opacity-90 text-[#F5F0E6] dark:text-[#141918] text-xs font-medium transition-opacity"
             >
               {activeSectionId ? 'Create New Page' : 'Open Pages Menu'}
             </button>
@@ -2257,7 +2285,7 @@ export default function App() {
 
         {/* Quiet transient feedback toast */}
         {toast && (
-          <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-lg bg-slate-900/90 dark:bg-[#141820]/95 text-white text-xs font-medium border border-white/10 shadow-xl">
+          <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-lg bg-[#1E3B2F] dark:bg-[#1E2824]/95 text-[#F5F0E6] text-xs font-medium border border-[#344840] shadow-xl">
             {toast}
           </div>
         )}

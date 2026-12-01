@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
 import {
   AlignCenter,
@@ -58,7 +59,7 @@ const EditableTextBox: React.FC<{
   canReEdit: boolean;
   allowSelectOnClick: boolean;
   readOnly: boolean;
-  scale: number;
+  viewport: ViewportTransform;
   onSelect: () => void;
   onStartEdit: () => void;
   onStopEdit: (dismissEvent?: PointerEvent) => void;
@@ -72,7 +73,7 @@ const EditableTextBox: React.FC<{
   canReEdit,
   allowSelectOnClick,
   readOnly,
-  scale,
+  viewport,
   onSelect,
   onStartEdit,
   onStopEdit,
@@ -80,8 +81,11 @@ const EditableTextBox: React.FC<{
   onDuplicate,
   onDelete,
 }) => {
+  const scale = viewport.scale;
   const boxContainerRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const [toolbarPos, setToolbarPos] = useState<{ left: number; top: number } | null>(null);
   const dragRef = useRef<{
     mode: 'move' | 'resize';
     startX: number;
@@ -121,12 +125,49 @@ const EditableTextBox: React.FC<{
     return () => cancelAnimationFrame(raf);
   }, [isEditing]);
 
-  // Close editing cleanly ONLY when clicking outside this text box + its formatting toolbar
+  // Keep portaled formatting toolbar anchored above (or below near top edge) the editing text box
+  useLayoutEffect(() => {
+    if (!isEditing || readOnly) {
+      setToolbarPos(null);
+      return;
+    }
+
+    const updateToolbarPosition = () => {
+      const boxEl = boxContainerRef.current;
+      if (!boxEl) return;
+      const rect = boxEl.getBoundingClientRect();
+      const tbW = toolbarRef.current?.offsetWidth || 490;
+      const tbH = toolbarRef.current?.offsetHeight || 38;
+      const gap = 10;
+      const margin = 10;
+
+      let top = rect.top - tbH - gap;
+      if (top < 48) {
+        top = rect.bottom + gap;
+      }
+      top = Math.max(48, Math.min(window.innerHeight - tbH - margin, top));
+      const left = Math.max(margin, Math.min(window.innerWidth - tbW - margin, rect.left));
+      setToolbarPos({ left, top });
+    };
+
+    updateToolbarPosition();
+    const raf = requestAnimationFrame(updateToolbarPosition);
+    window.addEventListener('resize', updateToolbarPosition);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateToolbarPosition);
+    };
+  }, [isEditing, readOnly, tb.x, tb.y, tb.width, tb.height, viewport.x, viewport.y, viewport.scale]);
+
+  // Close editing cleanly ONLY when clicking outside this text box + its portaled formatting toolbar
   useEffect(() => {
     if (!isEditing) return;
     const handleOutsidePointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (target && boxContainerRef.current?.contains(target)) {
+      if (
+        target &&
+        (boxContainerRef.current?.contains(target) || toolbarRef.current?.contains(target))
+      ) {
         return;
       }
       if (editorRef.current) {
@@ -204,6 +245,7 @@ const EditableTextBox: React.FC<{
   return (
     <div
       ref={boxContainerRef}
+      data-textbox-id={tb.id}
       style={{
         position: 'absolute',
         left: tb.x,
@@ -239,20 +281,26 @@ const EditableTextBox: React.FC<{
         isEditing
           ? ''
           : showMoveResize
-            ? 'border border-dashed border-blue-500/85 cursor-move select-none'
+            ? 'border border-dashed border-[#C8B48A]/85 cursor-move select-none'
             : allowSelectOnClick
-              ? 'hover:border hover:border-dashed hover:border-slate-400/50'
+              ? 'hover:border hover:border-dashed hover:border-[#7F8C6A]/55'
               : ''
       }`}
     >
-      {/* Floating Rich Text Formatting Toolbar while typing / editing */}
-      {isEditing && !readOnly && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          style={{ transform: `scale(${invScale})`, transformOrigin: 'bottom left' }}
-          className="absolute -top-11 left-0 flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] shadow-xl text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap z-50"
-        >
+      {/* Floating Rich Text Formatting Toolbar portaled to body above Radial Tool Wheel & all panels */}
+      {isEditing && !readOnly && typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={toolbarRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{
+              left: toolbarPos?.left ?? -9999,
+              top: toolbarPos?.top ?? -9999,
+              visibility: toolbarPos ? 'visible' : 'hidden',
+            }}
+            className="fixed z-[90] flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2E3C37] shadow-2xl text-xs text-[#4B5850] dark:text-[#D5DBD6] whitespace-nowrap"
+          >
           <select
             aria-label="Font family"
             value={tb.fontFamily}
@@ -261,14 +309,14 @@ const EditableTextBox: React.FC<{
               onChange({ fontFamily: nextFont }, true);
               requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }));
             }}
-            className="bg-slate-100 dark:bg-[#12151E] text-slate-800 dark:text-slate-100 rounded px-1.5 py-0.5 text-[11px] outline-none max-w-[125px] cursor-pointer"
+            className="bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] rounded px-1.5 py-0.5 text-[11px] outline-none max-w-[125px] cursor-pointer"
           >
             {FONT_FAMILIES.map((f) => (
               <option
                 key={f.label}
                 value={f.value}
                 style={{ fontFamily: f.value }}
-                className="bg-white dark:bg-[#1A1F2B] text-slate-900 dark:text-slate-100"
+                className="bg-[#FCFBF8] dark:bg-[#1C2522] text-[#1A2420] dark:text-[#F5F0E6]"
               >
                 {f.label}
               </option>
@@ -283,7 +331,7 @@ const EditableTextBox: React.FC<{
             onChange={(e) =>
               onChange({ fontSize: Math.max(10, Math.min(72, Number(e.target.value) || 16)) }, true)
             }
-            className="w-11 px-1 py-0.5 text-[11px] font-mono tabular-nums rounded bg-slate-100 dark:bg-[#12151E] text-slate-800 dark:text-slate-100 outline-none"
+            className="w-11 px-1 py-0.5 text-[11px] font-mono tabular-nums rounded bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
             title="Font size"
           />
 
@@ -293,7 +341,7 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('bold');
             }}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
             title="Bold"
           >
             <Bold className="w-3.5 h-3.5" />
@@ -304,7 +352,7 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('italic');
             }}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
             title="Italic"
           >
             <Italic className="w-3.5 h-3.5" />
@@ -315,13 +363,13 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('underline');
             }}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
             title="Underline"
           >
             <Underline className="w-3.5 h-3.5" />
           </button>
 
-          <span className="w-px h-4 bg-slate-200 dark:bg-[#2D3548] mx-0.5" />
+          <span className="w-px h-4 bg-[#DFD7C5] dark:bg-[#2E3C37] mx-0.5" />
 
           <button
             type="button"
@@ -329,7 +377,7 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('insertUnorderedList');
             }}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
             title="Bullet List"
           >
             <List className="w-3.5 h-3.5" />
@@ -340,19 +388,19 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('insertOrderedList');
             }}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
             title="Numbered List"
           >
             <ListOrdered className="w-3.5 h-3.5" />
           </button>
 
-          <span className="w-px h-4 bg-slate-200 dark:bg-[#2D3548] mx-0.5" />
+          <span className="w-px h-4 bg-[#DFD7C5] dark:bg-[#2E3C37] mx-0.5" />
 
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onChange({ align: 'left' }, true)}
-            className={`p-1 rounded ${tb.align === 'left' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`}
+            className={`p-1 rounded ${tb.align === 'left' ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]' : 'hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'}`}
             title="Align left"
           >
             <AlignLeft className="w-3.5 h-3.5" />
@@ -361,7 +409,7 @@ const EditableTextBox: React.FC<{
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onChange({ align: 'center' }, true)}
-            className={`p-1 rounded ${tb.align === 'center' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`}
+            className={`p-1 rounded ${tb.align === 'center' ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]' : 'hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'}`}
             title="Align center"
           >
             <AlignCenter className="w-3.5 h-3.5" />
@@ -370,7 +418,7 @@ const EditableTextBox: React.FC<{
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onChange({ align: 'right' }, true)}
-            className={`p-1 rounded ${tb.align === 'right' ? 'bg-blue-600/20 text-blue-500' : 'hover:bg-slate-100 dark:hover:bg-[#252B3B]'}`}
+            className={`p-1 rounded ${tb.align === 'right' ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]' : 'hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'}`}
             title="Align right"
           >
             <AlignRight className="w-3.5 h-3.5" />
@@ -384,18 +432,18 @@ const EditableTextBox: React.FC<{
               syncEditorContent(false);
               onDuplicate();
             }}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
             title="Copy / Duplicate text"
           >
             <Copy className="w-3.5 h-3.5" />
           </button>
 
-          <span className="w-px h-4 bg-slate-200 dark:bg-[#2D3548] mx-0.5" />
+          <span className="w-px h-4 bg-[#DFD7C5] dark:bg-[#2E3C37] mx-0.5" />
 
           <label title="Text color" className="flex items-center cursor-pointer">
             <input
               type="color"
-              value={tb.color.startsWith('#') ? tb.color : '#F1F5F9'}
+              value={tb.color.startsWith('#') ? tb.color : '#F5F0E6'}
               onChange={(e) => onChange({ color: e.target.value }, true)}
               className="w-5 h-5 rounded cursor-pointer bg-transparent border-0"
             />
@@ -408,22 +456,22 @@ const EditableTextBox: React.FC<{
               onChange({ backgroundColor: e.target.value }, true);
               requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }));
             }}
-            className="bg-slate-100 dark:bg-[#12151E] text-slate-800 dark:text-slate-100 rounded px-1 py-0.5 text-[11px] outline-none cursor-pointer"
+            className="bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] rounded px-1 py-0.5 text-[11px] outline-none cursor-pointer"
           >
-            <option value="transparent" className="bg-white dark:bg-[#1A1F2B]">
+            <option value="transparent" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
               No Fill
             </option>
-            <option value="rgba(26, 31, 43, 0.85)" className="bg-white dark:bg-[#1A1F2B]">
-              Dark Card
+            <option value="rgba(28, 37, 34, 0.88)" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+              Forest Card
             </option>
-            <option value="rgba(255, 255, 255, 0.92)" className="bg-white dark:bg-[#1A1F2B]">
-              White Card
+            <option value="rgba(245, 240, 230, 0.94)" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+              Cream Card
             </option>
-            <option value="rgba(254, 240, 138, 0.22)" className="bg-white dark:bg-[#1A1F2B]">
-              Sticky Yellow
+            <option value="rgba(200, 180, 138, 0.22)" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+              Sand Tint
             </option>
-            <option value="rgba(59, 130, 246, 0.16)" className="bg-white dark:bg-[#1A1F2B]">
-              Cobalt Tint
+            <option value="rgba(127, 140, 106, 0.20)" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+              Sage Tint
             </option>
           </select>
 
@@ -435,7 +483,8 @@ const EditableTextBox: React.FC<{
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Compact Edit button shown ONLY when re-selected via Lasso / Select tool */}
@@ -452,7 +501,7 @@ const EditableTextBox: React.FC<{
               onStartEdit();
             }}
             title="Edit text"
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-medium shadow-md transition-colors"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1E3B2F] hover:bg-[#284D3E] dark:bg-[#C8B48A] dark:hover:bg-[#D5C198] text-[#F5F0E6] dark:text-[#141918] text-[11px] shadow-md transition-colors"
           >
             <Pencil className="w-3 h-3" />
             <span>Edit</span>
@@ -460,7 +509,7 @@ const EditableTextBox: React.FC<{
         </div>
       )}
 
-      {/* Editable Content Area — clean cursor only while typing, no outer box */}
+      {/* Editable Content Area — clean cursor only while typing, Nunito Sans Regular default */}
       <div
         ref={editorRef}
         contentEditable={isEditing && !readOnly}
@@ -491,7 +540,7 @@ const EditableTextBox: React.FC<{
           lineHeight: 1.48,
           minHeight: tb.height,
         }}
-        className={`w-full px-1.5 py-1 rounded-md outline-none break-words [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ${
+        className={`w-full px-1.5 py-1 rounded-md outline-none font-normal break-words [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ${
           isEditing ? 'cursor-text' : showMoveResize ? 'cursor-move pointer-events-none' : ''
         }`}
       />
@@ -504,7 +553,7 @@ const EditableTextBox: React.FC<{
           onPointerUp={handleDragEnd}
           onPointerCancel={handleDragEnd}
           title="Drag to resize text box"
-          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-white border-2 border-blue-600 cursor-nwse-resize shadow"
+          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-[#FCFBF8] border-2 border-[#C8B48A] cursor-nwse-resize shadow"
         />
       )}
     </div>
@@ -548,7 +597,7 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
             canReEdit={canReEdit}
             allowSelectOnClick={allowSelectOnClick}
             readOnly={readOnly}
-            scale={viewport.scale}
+            viewport={viewport}
             onSelect={() => onSelectText(tb.id)}
             onStartEdit={() => onStartEdit(tb.id)}
             onStopEdit={onStopEdit}

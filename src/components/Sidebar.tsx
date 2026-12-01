@@ -172,37 +172,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
             animate={{ x: 0 }}
             exit={{ x: '-100%' }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-y-0 left-0 w-[284px] max-w-[85vw] h-full flex flex-col bg-white dark:bg-[#141820] border-r border-slate-200 dark:border-[#252C3A] shadow-2xl select-none z-50"
+            className="fixed inset-y-0 left-0 w-[284px] max-w-[85vw] h-full flex flex-col bg-[#FCFBF8] dark:bg-[#19211F] border-r border-[#DFD7C5] dark:border-[#283430] shadow-2xl select-none z-50"
           >
             {/* Drawer Header */}
-            <div className="h-10 px-3 flex items-center justify-between border-b border-slate-200 dark:border-[#242B38] shrink-0">
-              <span className="font-display text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">
+            <div className="h-10 px-3 flex items-center justify-between border-b border-[#DFD7C5] dark:border-[#26322E] shrink-0">
+              <span className="text-xs font-semibold tracking-wide text-[#1A2420] dark:text-[#F5F0E6]">
                 Pages &amp; Notebooks
               </span>
               <button
                 type="button"
                 onClick={onClose}
                 title="Close drawer"
-                className="p-1 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#222936] transition-colors"
+                className="p-1 rounded-md text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Workspace Switcher */}
-            <div className="p-3 border-b border-slate-200 dark:border-[#252B3B] relative">
+            <div className="p-3 border-b border-[#DFD7C5] dark:border-[#26322E] relative">
             <button
               type="button"
               onClick={() => setWsDropdownOpen((v) => !v)}
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-[#1A1F2B] hover:bg-slate-100 dark:hover:bg-[#222838] transition-colors text-left"
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#F5F0E6] dark:bg-[#212C28] hover:bg-[#EAE2D1] dark:hover:bg-[#293631] transition-colors text-left"
             >
               <div className="flex items-center gap-2 min-w-0">
-                <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span className="font-display text-sm font-semibold truncate text-slate-900 dark:text-slate-100">
+                <Layers className="w-4 h-4 text-[#1E3B2F] dark:text-[#C8B48A] shrink-0" />
+                <span className="text-sm font-semibold truncate text-[#1A2420] dark:text-[#F5F0E6]">
                   {activeWs?.name || 'Workspace'}
                 </span>
               </div>
-              <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${wsDropdownOpen ? 'rotate-180' : ''}`} />
+              <ChevronDown className={`w-4 h-4 text-[#7A877E] shrink-0 transition-transform duration-200 ${wsDropdownOpen ? 'rotate-180' : ''}`} />
             </button>
 
             <AnimatePresence>
@@ -213,9 +213,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.15, ease: 'easeOut' }}
-                  className="absolute left-3 right-3 top-14 bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] rounded-lg shadow-xl p-2 z-40 space-y-1.5"
+                  className="absolute left-3 right-3 top-14 bg-[#FCFBF8] dark:bg-[#1D2724] border border-[#DFD7C5] dark:border-[#31403A] rounded-lg shadow-xl p-2 z-40 space-y-1.5"
                 >
-            <div className="px-2 py-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="px-2 py-1 text-xs font-medium text-[#647268] dark:text-[#96A29A]">
               Workspaces
             </div>
             {workspaces.map((ws) => (
@@ -235,7 +235,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setEditingWsId(null);
                       }
                     }}
-                    className="flex-1 px-2 py-1 text-xs rounded bg-slate-100 dark:bg-[#12151E] text-slate-900 dark:text-slate-100 outline-none border border-blue-500"
+                    className="flex-1 px-2 py-1 text-xs rounded bg-[#F5F0E6] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] outline-none border border-[#7F8C6A]"
                   />
                 ) : (
                   <>
@@ -247,8 +247,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }}
                       className={`flex-1 text-left px-2 py-1.5 rounded text-xs font-medium truncate transition-colors ${
                         ws.id === activeWorkspaceId
-                          ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
-                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252B3B]'
+                          ? 'bg-[#1E3B2F]/12 dark:bg-[#2B3A34] text-[#1E3B2F] dark:text-[#DFCFA8]'
+                          : 'text-[#3F4D45] dark:text-[#CBD3CD] hover:bg-[#EFE9DC] dark:hover:bg-[#25322E]'
                       }`}
                     >
                       {ws.name}
@@ -260,7 +260,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setEditingWsId(ws.id);
                         setEditingWsText(ws.name);
                       }}
-                      className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      className="p-1 text-[#7A877E] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
@@ -268,7 +268,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
               </div>
             ))}
-            <div className="pt-1.5 border-t border-slate-200 dark:border-[#252B3B] flex gap-1.5">
+            <div className="pt-1.5 border-t border-[#DFD7C5] dark:border-[#2B3733] flex gap-1.5">
               <input
                 value={newWsName}
                 onChange={(e) => setNewWsName(e.target.value)}
@@ -280,7 +280,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     setWsDropdownOpen(false);
                   }
                 }}
-                className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-slate-50 dark:bg-[#12151E] border border-slate-200 dark:border-[#2D3548] text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
+                className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-[#F5F0E6] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#31403A] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A]"
               />
               <button
                 type="button"
@@ -291,7 +291,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     setWsDropdownOpen(false);
                   }
                 }}
-                className="px-2 py-1 rounded bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 whitespace-nowrap shrink-0"
+                className="px-2 py-1 rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] text-xs font-medium hover:opacity-90 whitespace-nowrap shrink-0"
               >
                 Add
               </button>
@@ -306,21 +306,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* NOTEBOOKS */}
         <section>
           <div className="flex items-center justify-between px-1.5 mb-2">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-semibold text-[#647268] dark:text-[#96A29A]">
               Notebooks
             </span>
             <button
               type="button"
               onClick={() => setShowNewNotebook((v) => !v)}
               title="New Notebook"
-              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#1A1F2B] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+              className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {showNewNotebook && (
-            <div className="mb-2.5 p-2.5 rounded-lg bg-slate-50 dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#252B3B] space-y-2">
+            <div className="mb-2.5 p-2.5 rounded-lg bg-[#F5F0E6] dark:bg-[#202A27] border border-[#DFD7C5] dark:border-[#2F3D38] space-y-2">
               <input
                 autoFocus
                 value={nbName}
@@ -333,7 +333,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     setShowNewNotebook(false);
                   }
                 }}
-                className="w-full px-2 py-1.5 text-xs rounded bg-white dark:bg-[#12151E] border border-slate-200 dark:border-[#2D3548] text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
+                className="w-full px-2 py-1.5 text-xs rounded bg-[#FCFBF8] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#31403A] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A]"
               />
               <div className="flex items-center gap-1 flex-wrap">
                 {NOTEBOOK_COLORS.map((c) => (
@@ -342,7 +342,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     type="button"
                     onClick={() => setNbColor(c)}
                     className={`w-4 h-4 rounded-full transition-transform ${
-                      nbColor === c ? 'ring-2 ring-offset-1 ring-blue-500 dark:ring-offset-[#1A1F2B] scale-110' : ''
+                      nbColor === c ? 'ring-2 ring-offset-1 ring-[#C8B48A] dark:ring-offset-[#202A27] scale-110' : ''
                     }`}
                     style={{ backgroundColor: c }}
                   />
@@ -356,8 +356,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClick={() => setNbIcon(ic)}
                     className={`w-6 h-6 rounded text-xs flex items-center justify-center ${
                       nbIcon === ic
-                        ? 'bg-blue-600/20 ring-1 ring-blue-500'
-                        : 'hover:bg-slate-200 dark:hover:bg-[#252B3B]'
+                        ? 'bg-[#C8B48A]/25 ring-1 ring-[#C8B48A]'
+                        : 'hover:bg-[#E4DCCB] dark:hover:bg-[#2A3732]'
                     }`}
                   >
                     {ic}
@@ -368,7 +368,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowNewNotebook(false)}
-                  className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  className="px-2 py-1 text-xs text-[#647268] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
                 >
                   Cancel
                 </button>
@@ -381,7 +381,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       setShowNewNotebook(false);
                     }
                   }}
-                  className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500"
+                  className="px-2.5 py-1 text-xs font-medium rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] hover:opacity-90"
                 >
                   Create
                 </button>
@@ -390,13 +390,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           {wsNotebooks.length === 0 ? (
-            <div className="px-2.5 py-4 text-center rounded-lg border border-dashed border-slate-200 dark:border-[#252B3B] space-y-2">
-              <BookOpen className="w-5 h-5 mx-auto text-slate-400" />
-              <p className="text-xs text-slate-500 dark:text-slate-400">No notebooks in this workspace</p>
+            <div className="px-2.5 py-4 text-center rounded-lg border border-dashed border-[#DFD7C5] dark:border-[#2C3934] space-y-2">
+              <BookOpen className="w-5 h-5 mx-auto text-[#7A877E]" />
+              <p className="text-xs text-[#647268] dark:text-[#96A29A]">No notebooks in this workspace</p>
               <button
                 type="button"
                 onClick={() => setShowNewNotebook(true)}
-                className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500"
+                className="px-2.5 py-1 text-xs font-medium rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] hover:opacity-90"
               >
                 Create Notebook
               </button>
@@ -409,7 +409,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 return (
                   <div key={nb.id} className="relative group">
                     {isEditing ? (
-                      <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#1A1F2B] border border-blue-500 space-y-1.5">
+                      <div className="p-2 rounded-lg bg-[#F5F0E6] dark:bg-[#202A27] border border-[#7F8C6A] space-y-1.5">
                         <input
                           autoFocus
                           value={editingItem.value}
@@ -418,7 +418,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             if (e.key === 'Enter') commitInlineEdit();
                             if (e.key === 'Escape') setEditingItem(null);
                           }}
-                          className="w-full px-2 py-1 text-xs rounded bg-white dark:bg-[#12151E] text-slate-900 dark:text-slate-100 outline-none"
+                          className="w-full px-2 py-1 text-xs rounded bg-[#FCFBF8] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
                         />
                         <div className="flex items-center gap-1">
                           {NOTEBOOK_COLORS.map((c) => (
@@ -427,7 +427,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               type="button"
                               onClick={() => setEditingItem({ ...editingItem, color: c })}
                               className={`w-3.5 h-3.5 rounded-full ${
-                                editingItem.color === c ? 'ring-2 ring-blue-500' : ''
+                                editingItem.color === c ? 'ring-2 ring-[#C8B48A]' : ''
                               }`}
                               style={{ backgroundColor: c }}
                             />
@@ -437,14 +437,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <button
                             type="button"
                             onClick={() => setEditingItem(null)}
-                            className="px-2 py-0.5 text-xs text-slate-500"
+                            className="px-2 py-0.5 text-xs text-[#647268]"
                           >
                             Cancel
                           </button>
                           <button
                             type="button"
                             onClick={commitInlineEdit}
-                            className="px-2 py-0.5 text-xs rounded bg-blue-600 text-white"
+                            className="px-2 py-0.5 text-xs rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]"
                           >
                             Save
                           </button>
@@ -454,8 +454,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <div
                         className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
                           isActive
-                            ? 'bg-blue-600/12 text-blue-700 dark:text-blue-300 font-medium'
-                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B]'
+                            ? 'bg-[#E6DEC9] dark:bg-[#283631] text-[#1A2420] dark:text-[#F5F0E6] font-medium'
+                            : 'text-[#3F4D45] dark:text-[#C5CFC8] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29]'
                         }`}
                         onClick={() => onSelectNotebook(nb.id)}
                       >
@@ -474,7 +474,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             e.stopPropagation();
                             setOpenMenuId(openMenuId === `nb:${nb.id}` ? null : `nb:${nb.id}`);
                           }}
-                          className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-200 dark:hover:bg-[#252B3B] text-slate-400 transition-opacity"
+                          className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-[#DFD7C5] dark:hover:bg-[#31403A] text-[#7A877E] transition-opacity"
                         >
                           <MoreHorizontal className="w-3.5 h-3.5" />
                         </button>
@@ -482,7 +482,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
 
                     {openMenuId === `nb:${nb.id}` && (
-                      <div className="absolute right-1 top-8 w-36 bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] rounded-lg shadow-xl py-1 z-40 text-xs">
+                      <div className="absolute right-1 top-8 w-36 bg-[#FCFBF8] dark:bg-[#1D2724] border border-[#DFD7C5] dark:border-[#31403A] rounded-lg shadow-xl py-1 z-40 text-xs">
                         <button
                           type="button"
                           onClick={() => {
@@ -495,7 +495,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             });
                             setOpenMenuId(null);
                           }}
-                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B] text-slate-700 dark:text-slate-200"
+                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E] text-[#2A3831] dark:text-[#E5E0D5]"
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Rename / Style
                         </button>
@@ -505,7 +505,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             onDuplicateNotebook(nb.id);
                             setOpenMenuId(null);
                           }}
-                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B] text-slate-700 dark:text-slate-200"
+                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E] text-[#2A3831] dark:text-[#E5E0D5]"
                         >
                           <Copy className="w-3.5 h-3.5" /> Duplicate
                         </button>
@@ -530,23 +530,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* SECTIONS */}
         {activeNotebookId && (
-          <section className="pt-3 border-t border-slate-200 dark:border-[#252B3B]">
+          <section className="pt-3 border-t border-[#DFD7C5] dark:border-[#26322E]">
             <div className="flex items-center justify-between px-1.5 mb-2">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              <span className="text-xs font-semibold text-[#647268] dark:text-[#96A29A]">
                 Sections
               </span>
               <button
                 type="button"
                 onClick={() => setShowNewSection((v) => !v)}
                 title="New Section"
-                className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#1A1F2B] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {showNewSection && (
-              <div className="mb-2.5 p-2.5 rounded-lg bg-slate-50 dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#252B3B] space-y-2">
+              <div className="mb-2.5 p-2.5 rounded-lg bg-[#F5F0E6] dark:bg-[#202A27] border border-[#DFD7C5] dark:border-[#2F3D38] space-y-2">
                 <input
                   autoFocus
                   value={secName}
@@ -559,7 +559,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       setShowNewSection(false);
                     }
                   }}
-                  className="w-full px-2 py-1.5 text-xs rounded bg-white dark:bg-[#12151E] border border-slate-200 dark:border-[#2D3548] text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
+                  className="w-full px-2 py-1.5 text-xs rounded bg-[#FCFBF8] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#31403A] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A]"
                 />
                 <div className="flex items-center gap-1 flex-wrap">
                   {NOTEBOOK_COLORS.map((c) => (
@@ -568,7 +568,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       type="button"
                       onClick={() => setSecColor(c)}
                       className={`w-4 h-4 rounded-full ${
-                        secColor === c ? 'ring-2 ring-offset-1 ring-blue-500 dark:ring-offset-[#1A1F2B]' : ''
+                        secColor === c ? 'ring-2 ring-offset-1 ring-[#C8B48A] dark:ring-offset-[#202A27]' : ''
                       }`}
                       style={{ backgroundColor: c }}
                     />
@@ -578,7 +578,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowNewSection(false)}
-                    className="px-2 py-1 text-xs text-slate-500"
+                    className="px-2 py-1 text-xs text-[#647268]"
                   >
                     Cancel
                   </button>
@@ -591,7 +591,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setShowNewSection(false);
                       }
                     }}
-                    className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500"
+                    className="px-2.5 py-1 text-xs font-medium rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] hover:opacity-90"
                   >
                     Add
                   </button>
@@ -600,12 +600,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
 
             {nbSections.length === 0 ? (
-              <div className="px-2 py-3 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="px-2 py-3 text-center text-xs text-[#647268] dark:text-[#96A29A]">
                 No sections yet.{' '}
                 <button
                   type="button"
                   onClick={() => setShowNewSection(true)}
-                  className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                  className="text-[#1E3B2F] dark:text-[#C8B48A] hover:underline font-medium"
                 >
                   Add section
                 </button>
@@ -627,15 +627,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             if (e.key === 'Enter') commitInlineEdit();
                             if (e.key === 'Escape') setEditingItem(null);
                           }}
-                          className="w-full px-2 py-1.5 text-xs rounded bg-slate-50 dark:bg-[#1A1F2B] border border-blue-500 text-slate-900 dark:text-slate-100 outline-none"
+                          className="w-full px-2 py-1.5 text-xs rounded bg-[#F5F0E6] dark:bg-[#141A18] border border-[#7F8C6A] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
                         />
                       ) : (
                         <div
                           onClick={() => onSelectSection(sec.id)}
                           className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
                             isActive
-                              ? 'bg-slate-100 dark:bg-[#1A1F2B] text-slate-900 dark:text-slate-100 font-medium'
-                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-[#171B26]'
+                              ? 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#1A2420] dark:text-[#F5F0E6] font-medium'
+                              : 'text-[#546259] dark:text-[#9AA69E] hover:bg-[#F5F0E6] dark:hover:bg-[#1E2824]'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -652,7 +652,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               e.stopPropagation();
                               setOpenMenuId(openMenuId === `sec:${sec.id}` ? null : `sec:${sec.id}`);
                             }}
-                            className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-200 dark:hover:bg-[#252B3B] text-slate-400"
+                            className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-[#DFD7C5] dark:hover:bg-[#31403A] text-[#7A877E]"
                           >
                             <MoreHorizontal className="w-3.5 h-3.5" />
                           </button>
@@ -660,7 +660,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       )}
 
                       {openMenuId === `sec:${sec.id}` && (
-                        <div className="absolute right-1 top-8 w-36 bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] rounded-lg shadow-xl py-1 z-40 text-xs">
+                        <div className="absolute right-1 top-8 w-36 bg-[#FCFBF8] dark:bg-[#1D2724] border border-[#DFD7C5] dark:border-[#31403A] rounded-lg shadow-xl py-1 z-40 text-xs text-[#2A3831] dark:text-[#E5E0D5]">
                           <button
                             type="button"
                             onClick={() => {
@@ -673,7 +673,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               });
                               setOpenMenuId(null);
                             }}
-                            className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+                            className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                           >
                             <Edit3 className="w-3.5 h-3.5" /> Rename
                           </button>
@@ -684,7 +684,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 onReorderSection(sec.id, -1);
                                 setOpenMenuId(null);
                               }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                             >
                               <ArrowUp className="w-3.5 h-3.5" /> Move Up
                             </button>
@@ -696,7 +696,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 onReorderSection(sec.id, 1);
                                 setOpenMenuId(null);
                               }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                             >
                               <ArrowDown className="w-3.5 h-3.5" /> Move Down
                             </button>
@@ -723,28 +723,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* PAGES & SUBPAGES */}
         {activeSectionId && (
-          <section className="pt-3 border-t border-slate-200 dark:border-[#252B3B]">
+          <section className="pt-3 border-t border-[#DFD7C5] dark:border-[#26322E]">
             <div className="flex items-center justify-between px-1.5 mb-2">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              <span className="text-xs font-semibold text-[#647268] dark:text-[#96A29A]">
                 Pages
               </span>
               <button
                 type="button"
                 onClick={() => onCreatePage()}
                 title="New Page"
-                className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#1A1F2B] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
               >
                 <FilePlus className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {rootPages.length === 0 ? (
-              <div className="px-2 py-4 text-center rounded-lg border border-dashed border-slate-200 dark:border-[#252B3B] space-y-2">
-                <p className="text-xs text-slate-500 dark:text-slate-400">Empty section</p>
+              <div className="px-2 py-4 text-center rounded-lg border border-dashed border-[#DFD7C5] dark:border-[#2C3934] space-y-2">
+                <p className="text-xs text-[#647268] dark:text-[#96A29A]">Empty section</p>
                 <button
                   type="button"
                   onClick={() => onCreatePage()}
-                  className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500"
+                  className="px-2.5 py-1 text-xs font-medium rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] hover:opacity-90"
                 >
                   New Page
                 </button>
@@ -769,7 +769,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               if (e.key === 'Enter') commitInlineEdit();
                               if (e.key === 'Escape') setEditingItem(null);
                             }}
-                            className={`w-full px-2 py-1.5 text-xs rounded bg-slate-50 dark:bg-[#1A1F2B] border border-blue-500 text-slate-900 dark:text-slate-100 outline-none ${
+                            className={`w-full px-2 py-1.5 text-xs rounded bg-[#F5F0E6] dark:bg-[#141A18] border border-[#7F8C6A] text-[#1A2420] dark:text-[#F5F0E6] outline-none ${
                               isSub ? 'ml-4' : ''
                             }`}
                           />
@@ -783,8 +783,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               isSub ? 'pl-6' : ''
                             } ${
                               isActive
-                                ? 'bg-blue-600 text-white font-medium'
-                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B]'
+                                ? 'bg-[#1E3B2F] dark:bg-[#2B3B35] text-[#F5F0E6] font-semibold border border-[#2F5243]/30 dark:border-[#3D524A]'
+                                : 'text-[#3F4D45] dark:text-[#C5CFC8] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29]'
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -818,8 +818,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               }}
                               className={`p-1 rounded opacity-0 group-hover:opacity-100 ${
                                 isActive
-                                  ? 'hover:bg-blue-500 text-white'
-                                  : 'hover:bg-slate-200 dark:hover:bg-[#252B3B] text-slate-400'
+                                  ? 'hover:bg-white/15 text-[#F5F0E6]'
+                                  : 'hover:bg-[#DFD7C5] dark:hover:bg-[#31403A] text-[#7A877E]'
                               }`}
                             >
                               <MoreHorizontal className="w-3.5 h-3.5" />
@@ -828,14 +828,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
 
                         {openMenuId === `pg:${p.id}` && (
-                          <div className="absolute right-1 top-8 w-40 bg-white dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] rounded-lg shadow-xl py-1 z-40 text-xs text-slate-700 dark:text-slate-200">
+                          <div className="absolute right-1 top-8 w-40 bg-[#FCFBF8] dark:bg-[#1D2724] border border-[#DFD7C5] dark:border-[#31403A] rounded-lg shadow-xl py-1 z-40 text-xs text-[#2A3831] dark:text-[#E5E0D5]">
                             <button
                               type="button"
                               onClick={() => {
                                 setEditingItem({ kind: 'page', id: p.id, value: p.title });
                                 setOpenMenuId(null);
                               }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                             >
                               <Edit3 className="w-3.5 h-3.5" /> Rename
                             </button>
@@ -847,7 +847,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   setExpandedParents((prev) => ({ ...prev, [p.id]: true }));
                                   setOpenMenuId(null);
                                 }}
-                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                               >
                                 <CornerDownRight className="w-3.5 h-3.5" /> Add Subpage
                               </button>
@@ -858,7 +858,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 onDuplicatePage(p.id);
                                 setOpenMenuId(null);
                               }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                             >
                               <Copy className="w-3.5 h-3.5" /> Duplicate
                             </button>
@@ -869,7 +869,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   onReorderPage(p.id, -1);
                                   setOpenMenuId(null);
                                 }}
-                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                               >
                                 <ArrowUp className="w-3.5 h-3.5" /> Move Up
                               </button>
@@ -881,7 +881,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   onReorderPage(p.id, 1);
                                   setOpenMenuId(null);
                                 }}
-                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-[#252B3B]"
+                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                               >
                                 <ArrowDown className="w-3.5 h-3.5" /> Move Down
                               </button>
@@ -917,7 +917,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
         {/* Bottom quick action */}
-        <div className="p-2.5 border-t border-slate-200 dark:border-[#252B3B]">
+        <div className="p-2.5 border-t border-[#DFD7C5] dark:border-[#26322E]">
           <button
             type="button"
             onClick={() => {
@@ -925,7 +925,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClose();
             }}
             disabled={!activeSectionId}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-slate-100 dark:bg-[#1E2430] hover:bg-slate-200 dark:hover:bg-[#272F3F] text-xs font-medium text-slate-800 dark:text-slate-200 disabled:opacity-40 transition-colors whitespace-nowrap"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2E3E38] border border-[#DFD7C5] dark:border-[#3A4D46] text-xs font-medium text-[#1A2420] dark:text-[#F5F0E6] disabled:opacity-40 transition-colors whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             New Page

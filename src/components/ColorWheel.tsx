@@ -213,7 +213,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
         />
 
         <div className="w-full space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between text-[11px] text-[#6B7870] dark:text-[#8E9B93]">
             <span>Lightness</span>
             <span className="font-mono tabular-nums">{Math.round(hsl.l)}%</span>
           </div>
@@ -227,7 +227,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
               const nextRgb = hslToRgb(hsl.h, hsl.s, nextL);
               onChange(rgbToHex(nextRgb.r, nextRgb.g, nextRgb.b));
             }}
-            className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-blue-600"
+            className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-[#7F8C6A]"
             style={{
               background: `linear-gradient(to right, #000000, hsl(${Math.round(hsl.h)}, ${Math.round(
                 hsl.s
@@ -241,7 +241,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
       <div className="space-y-2">
         <div className="flex items-center gap-1.5">
           <span
-            className="w-7 h-7 rounded-md border border-slate-300 dark:border-[#333C52] shrink-0"
+            className="w-7 h-7 rounded-md border border-[#CFC6B3] dark:border-[#3A4A44] shrink-0"
             style={{ backgroundColor: color }}
           />
           <input
@@ -260,7 +260,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
               }
             }}
             aria-label="HEX color"
-            className="flex-1 min-w-0 px-2 py-1 text-xs font-mono tabular-nums rounded-md bg-slate-100 dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#2D3548] text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
+            className="flex-1 min-w-0 px-2 py-1 text-xs font-mono tabular-nums rounded-md bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A] dark:focus:border-[#C8B48A]"
           />
           <button
             type="button"
@@ -268,8 +268,8 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
             title={isFavorite ? 'Remove from favorites' : 'Add to favorite colors'}
             className={`p-1.5 rounded-md border transition-colors ${
               isFavorite
-                ? 'border-amber-500/50 bg-amber-500/15 text-amber-500'
-                : 'border-slate-200 dark:border-[#2D3548] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                ? 'border-[#C8B48A]/60 bg-[#C8B48A]/18 text-[#C8B48A]'
+                : 'border-[#DFD7C5] dark:border-[#2E3C37] text-[#6B7870] dark:text-[#8E9B93] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]'
             }`}
           >
             <Star className="w-3.5 h-3.5" fill={isFavorite ? 'currentColor' : 'none'} />
@@ -278,7 +278,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
             type="button"
             onClick={() => onAddCustomColor(color.toUpperCase())}
             title="Save to custom swatches"
-            className="p-1.5 rounded-md border border-slate-200 dark:border-[#2D3548] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+            className="p-1.5 rounded-md border border-[#DFD7C5] dark:border-[#2E3C37] text-[#6B7870] dark:text-[#8E9B93] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -286,8 +286,8 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
 
         <div className="grid grid-cols-3 gap-1.5">
           {(['r', 'g', 'b'] as const).map((ch) => (
-            <label key={ch} className="flex items-center gap-1 px-1.5 py-1 rounded bg-slate-100 dark:bg-[#1A1F2B] border border-slate-200 dark:border-[#252B3B]">
-              <span className="text-[10px] font-mono uppercase text-slate-400">{ch}</span>
+            <label key={ch} className="flex items-center gap-1 px-1.5 py-1 rounded bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#283530]">
+              <span className="text-[10px] font-mono uppercase text-[#6B7870] dark:text-[#8E9B93]">{ch}</span>
               <input
                 type="number"
                 min={0}
@@ -298,7 +298,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
                   const next = { ...rgb, [ch]: val };
                   onChange(rgbToHex(next.r, next.g, next.b));
                 }}
-                className="w-full min-w-0 bg-transparent text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 outline-none"
+                className="w-full min-w-0 bg-transparent text-xs font-mono tabular-nums text-[#1A2420] dark:text-[#F5F0E6] outline-none"
               />
             </label>
           ))}
@@ -306,17 +306,17 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
       </div>
 
       {/* Palette Categories */}
-      <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-[#252B3B]">
+      <div className="space-y-2 pt-2 border-t border-[#E5DEC9] dark:border-[#283530]">
         <div className="flex items-center gap-1 overflow-x-auto pb-1">
           {COLOR_PALETTE_CATEGORIES.map((cat) => (
             <button
               key={cat.name}
               type="button"
               onClick={() => setActiveCategory(cat.name)}
-              className={`px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-2 py-1 rounded text-[11px] whitespace-nowrap shrink-0 transition-colors ${
                 activeCategory === cat.name
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1A1F2B]'
+                  ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                  : 'text-[#6B7870] dark:text-[#8E9B93] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'
               }`}
             >
               {cat.name}
@@ -332,7 +332,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
               title={sw}
               className={`w-6 h-6 rounded-md border border-black/15 dark:border-white/15 transition-transform hover:scale-110 ${
                 color.toUpperCase() === sw.toUpperCase()
-                  ? 'ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-[#12151E]'
+                  ? 'ring-2 ring-[#C8B48A] ring-offset-1 ring-offset-[#FCFBF8] dark:ring-offset-[#1C2522]'
                   : ''
               }`}
               style={{ backgroundColor: sw }}
@@ -344,7 +344,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
       {/* Favorites, Recent, Custom Swatches */}
       {favoriteColors.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Favorites</div>
+          <div className="text-[11px] text-[#6B7870] dark:text-[#8E9B93]">Favorites</div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {favoriteColors.map((sw) => (
               <button
@@ -362,7 +362,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
 
       {recentColors.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Recent</div>
+          <div className="text-[11px] text-[#6B7870] dark:text-[#8E9B93]">Recent</div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {recentColors.slice(0, 8).map((sw) => (
               <button
@@ -380,7 +380,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
 
       {customColors.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Custom</div>
+          <div className="text-[11px] text-[#6B7870] dark:text-[#8E9B93]">Custom</div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {customColors.map((sw) => (
               <button

@@ -2,32 +2,34 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Lora", ui-serif, Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
-  --sk-bg: #F4F5F7;
-  --sk-surface: #FFFFFF;
-  --sk-surface-elevated: #F8FAFC;
-  --sk-border: #E2E8F0;
-  --sk-fg: #0F172A;
-  --sk-muted: #64748B;
-  --sk-primary: #2563EB;
-  --sk-accent: #3B82F6;
+  --sk-bg: #F5F0E6;
+  --sk-surface: #FCFBF8;
+  --sk-surface-elevated: #EFE9DC;
+  --sk-border: #DFD7C5;
+  --sk-fg: #1A2420;
+  --sk-muted: #5E6B62;
+  --sk-primary: #1E3B2F;
+  --sk-accent: #7F8C6A;
+  --sk-sand: #C8B48A;
 }
 
 .dark {
-  --sk-bg: #0B0D12;
-  --sk-surface: #12151E;
-  --sk-surface-elevated: #1A1F2B;
-  --sk-border: #252B3B;
-  --sk-fg: #F1F5F9;
-  --sk-muted: #94A3B8;
-  --sk-primary: #3B82F6;
-  --sk-accent: #60A5FA;
+  --sk-bg: #141918;
+  --sk-surface: #19211F;
+  --sk-surface-elevated: #212B28;
+  --sk-border: #2B3733;
+  --sk-fg: #F5F0E6;
+  --sk-muted: #9BA69E;
+  --sk-primary: #C8B48A;
+  --sk-accent: #7F8C6A;
+  --sk-sand: #C8B48A;
 }
 
 html, body, #root {
@@ -36,7 +38,26 @@ html, body, #root {
   margin: 0;
   padding: 0;
   font-family: var(--font-sans);
+  font-weight: 400;
   overscroll-behavior: none;
+}
+
+@layer base {
+  button {
+    font-family: var(--font-sans);
+    font-weight: 500;
+  }
+
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type='number'] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
 }
 
 .font-display {
@@ -67,12 +88,12 @@ html, body, #root {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: rgba(127, 140, 106, 0.28);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.48);
+  background: rgba(200, 180, 138, 0.44);
 }
 
 @media (prefers-reduced-motion: reduce) {

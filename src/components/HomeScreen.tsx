@@ -82,7 +82,7 @@ const NoteThumbnail: React.FC<{
     ctx.scale(dpr, dpr);
 
     if (!page) {
-      ctx.fillStyle = emptyTone === 'light' ? '#F8FAFC' : '#1E232B';
+      ctx.fillStyle = emptyTone === 'light' ? '#ECE5D5' : '#1D2522';
       ctx.fillRect(0, 0, width, height);
       ctx.restore();
       return;
@@ -153,8 +153,8 @@ const NoteThumbnail: React.FC<{
       for (const tb of content.textBoxes) {
         if (!tb.plainText.trim()) continue;
         ctx.save();
-        ctx.fillStyle = tb.color || '#F1F5F9';
-        ctx.font = `500 ${Math.max(12, tb.fontSize)}px "DM Sans", sans-serif`;
+        ctx.fillStyle = tb.color || '#F5F0E6';
+        ctx.font = `400 ${Math.max(12, tb.fontSize)}px "Nunito Sans", sans-serif`;
         ctx.textBaseline = 'top';
         const lines = tb.plainText.split('\n').slice(0, 6);
         lines.forEach((line, idx) => {
@@ -319,15 +319,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#F4F5F7] dark:bg-[#18181A] text-slate-900 dark:text-[#EDEDEF] select-none">
-      {/* Minimal Top Bar — strictly left controls (+ and Skribble), no import/settings/help */}
-      <header className="h-12 shrink-0 px-3 flex items-center justify-between border-b border-slate-200/80 dark:border-white/[0.06] bg-white/80 dark:bg-[#131315]">
-        <div className="flex items-center gap-1.5">
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#F5F0E6] dark:bg-[#141918] text-[#1A2420] dark:text-[#F5F0E6] select-none">
+      {/* Minimal Top Bar */}
+      <header className="h-12 shrink-0 px-3 flex items-center justify-between border-b border-[#DFD7C5] dark:border-[#26322E] bg-[#FCFBF8]/95 dark:bg-[#19211F]">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={handlePrimaryNewNote}
             title="New Note"
-            className="w-8 h-8 rounded-lg flex items-center justify-center bg-slate-100 dark:bg-[#1E1E22] hover:bg-slate-200 dark:hover:bg-[#2A2A30] text-slate-700 dark:text-slate-200 transition-colors"
+            className="w-8 h-8 rounded-lg flex items-center justify-center bg-[#EFE9DC] dark:bg-[#232F2B] hover:bg-[#E4DCCB] dark:hover:bg-[#2D3C37] text-[#1A2420] dark:text-[#F5F0E6] border border-[#DFD7C5] dark:border-[#34443E] transition-colors"
           >
             <Plus className="w-4 h-4" />
           </button>
@@ -335,14 +335,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <button
             type="button"
             onClick={() => setNav({ kind: 'all' })}
-            className={`h-8 px-3 rounded-lg flex items-center gap-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`h-8 px-3 rounded-lg flex items-center gap-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 border ${
               nav.kind === 'all'
-                ? 'bg-slate-200/90 dark:bg-[#232328] text-slate-900 dark:text-white'
-                : 'bg-slate-100/80 dark:bg-[#1C1C20] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#26262C]'
+                ? 'bg-[#C8B48A] hover:bg-[#D5C39C] text-[#141918] border-[#B6A176]/60'
+                : 'bg-[#EFE9DC] dark:bg-[#222E2A] text-[#45534B] dark:text-[#C5CFC8] border-[#DFD7C5] dark:border-[#303E39] hover:bg-[#E4DCCB] dark:hover:bg-[#2B3A35]'
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5 opacity-80" />
-            <span className="font-display font-semibold">W Board</span>
+            <BookOpen className="w-3.5 h-3.5 opacity-85" />
+            <span className="font-semibold">W Board</span>
           </button>
         </div>
 
@@ -351,7 +351,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             type="button"
             onClick={onResumeCurrentPage}
             title={`Return to ${currentOpenPage.title}`}
-            className="h-8 px-3 rounded-lg flex items-center gap-2 text-xs font-medium bg-blue-600/10 dark:bg-blue-500/15 hover:bg-blue-600/20 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-500/25 transition-colors whitespace-nowrap shrink-0 max-w-[260px]"
+            className="h-8 px-3 rounded-lg flex items-center gap-2 text-xs font-medium bg-[#1E3B2F]/10 dark:bg-[#C8B48A]/12 hover:bg-[#1E3B2F]/18 dark:hover:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#DFCFA8] border border-[#1E3B2F]/20 dark:border-[#C8B48A]/30 transition-colors whitespace-nowrap shrink-0 max-w-[260px]"
           >
             <span className="truncate">Back to {currentOpenPage.title}</span>
             <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -362,22 +362,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {/* Main Split Workspace: Left Sidebar + Gallery */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Sidebar ("This Device" & "Extras") */}
-        <aside className="w-60 shrink-0 border-r border-slate-200/80 dark:border-white/[0.06] bg-white/70 dark:bg-[#131315] flex flex-col overflow-y-auto px-3 py-4 space-y-6">
+        <aside className="w-60 shrink-0 border-r border-[#DFD7C5] dark:border-[#26322E] bg-[#FCFBF8]/85 dark:bg-[#19211F] flex flex-col overflow-y-auto px-3 py-4 space-y-6">
           {/* This Device Section */}
           <div className="space-y-1.5">
             <button
               type="button"
               onClick={() => setDeviceOpen((v) => !v)}
-              className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors"
+              className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs font-medium text-[#526057] dark:text-[#CBD3CD] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29] transition-colors"
             >
               <span className="flex items-center gap-2.5">
-                <Smartphone className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                <Smartphone className="w-4 h-4 text-[#6B786F] dark:text-[#98A49B]" />
                 <span>This Device</span>
               </span>
               {deviceOpen ? (
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#7A877E]" />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronRight className="w-3.5 h-3.5 text-[#7A877E]" />
               )}
             </button>
 
@@ -395,11 +395,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       onClick={() => !isRenaming && setNav({ kind: 'folder', notebookId: nb.id })}
                       className={`group flex items-center gap-2.5 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
                         isActive
-                          ? 'bg-slate-200/80 dark:bg-white/[0.1] text-slate-900 dark:text-white'
-                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
+                          ? 'bg-[#E6DEC9] dark:bg-[#2B3934] text-[#1A2420] dark:text-[#F5F0E6]'
+                          : 'text-[#425048] dark:text-[#C6CFC9] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29]'
                       }`}
                     >
-                      <div className="w-8 h-6 rounded overflow-hidden shrink-0 border border-slate-300/80 dark:border-white/10 bg-[#1C2126]">
+                      <div className="w-8 h-6 rounded overflow-hidden shrink-0 border border-[#D4CBB5] dark:border-[#34443E] bg-[#1A221F]">
                         <NoteThumbnail
                           page={coverPage}
                           content={coverPage ? contentsCache[coverPage.id] : undefined}
@@ -425,7 +425,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                             }
                             if (e.key === 'Escape') setRenamingFolderId(null);
                           }}
-                          className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-white dark:bg-[#1E1E24] border border-blue-500 outline-none"
+                          className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-[#FCFBF8] dark:bg-[#141A18] border border-[#7F8C6A] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
                         />
                       ) : (
                         <span className="flex-1 text-xs font-medium truncate">{nb.name}</span>
@@ -441,7 +441,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                               setFolderNameDraft(nb.name);
                               setRenamingFolderId(nb.id);
                             }}
-                            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                            className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 text-[#6F7C73] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
                           >
                             <Pencil className="w-3 h-3" />
                           </button>
@@ -453,7 +453,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                 e.stopPropagation();
                                 onDeleteFolder(nb.id);
                               }}
-                              className="p-1 rounded hover:bg-red-500/15 text-slate-400 hover:text-red-400"
+                              className="p-1 rounded hover:bg-red-500/15 text-[#6F7C73] hover:text-red-400"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -479,16 +479,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           setNewFolderName('');
                         }
                       }}
-                      className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-white dark:bg-[#1E1E24] border border-blue-500 text-slate-900 dark:text-white outline-none"
+                      className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[#FCFBF8] dark:bg-[#141A18] border border-[#7F8C6A] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
                     />
                   </div>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setCreatingFolder(true)}
-                    className="w-full px-2 py-2 rounded-lg flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors italic"
+                    className="w-full px-2 py-2 rounded-lg flex items-center gap-2.5 text-xs text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29] transition-colors italic font-normal"
                   >
-                    <span className="w-8 h-6 rounded flex items-center justify-center bg-slate-100 dark:bg-white/[0.05]">
+                    <span className="w-8 h-6 rounded flex items-center justify-center bg-[#EFE9DC] dark:bg-[#222D29]">
                       <Plus className="w-3.5 h-3.5" />
                     </span>
                     <span>New Folder</span>
@@ -503,16 +503,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               type="button"
               onClick={() => setExtrasOpen((v) => !v)}
-              className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors"
+              className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs font-medium text-[#526057] dark:text-[#CBD3CD] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29] transition-colors"
             >
               <span className="flex items-center gap-2.5">
-                <MoreHorizontal className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                <MoreHorizontal className="w-4 h-4 text-[#6B786F] dark:text-[#98A49B]" />
                 <span>Extras</span>
               </span>
               {extrasOpen ? (
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#7A877E]" />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronRight className="w-3.5 h-3.5 text-[#7A877E]" />
               )}
             </button>
 
@@ -521,13 +521,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setNav({ kind: 'recent' })}
-                  className={`w-full px-2 py-2 rounded-lg flex items-center gap-2.5 text-xs transition-colors italic ${
+                  className={`w-full px-2 py-2 rounded-lg flex items-center gap-2.5 text-xs transition-colors italic font-normal ${
                     nav.kind === 'recent'
-                      ? 'bg-slate-200/80 dark:bg-white/[0.1] text-slate-900 dark:text-white not-italic font-medium'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
+                      ? 'bg-[#E6DEC9] dark:bg-[#2B3934] text-[#1A2420] dark:text-[#F5F0E6] not-italic font-medium'
+                      : 'text-[#647268] dark:text-[#9FA9A2] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29]'
                   }`}
                 >
-                  <span className="w-8 h-6 rounded flex items-center justify-center bg-slate-100 dark:bg-white/[0.05]">
+                  <span className="w-8 h-6 rounded flex items-center justify-center bg-[#EFE9DC] dark:bg-[#222D29]">
                     <History className="w-3.5 h-3.5" />
                   </span>
                   <span className="flex-1 text-left">Recently Opened</span>
@@ -536,18 +536,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setNav({ kind: 'deleted' })}
-                  className={`w-full px-2 py-2 rounded-lg flex items-center gap-2.5 text-xs transition-colors italic ${
+                  className={`w-full px-2 py-2 rounded-lg flex items-center gap-2.5 text-xs transition-colors italic font-normal ${
                     nav.kind === 'deleted'
-                      ? 'bg-slate-200/80 dark:bg-white/[0.1] text-slate-900 dark:text-white not-italic font-medium'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
+                      ? 'bg-[#E6DEC9] dark:bg-[#2B3934] text-[#1A2420] dark:text-[#F5F0E6] not-italic font-medium'
+                      : 'text-[#647268] dark:text-[#9FA9A2] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29]'
                   }`}
                 >
-                  <span className="w-8 h-6 rounded flex items-center justify-center bg-slate-100 dark:bg-white/[0.05]">
+                  <span className="w-8 h-6 rounded flex items-center justify-center bg-[#EFE9DC] dark:bg-[#222D29]">
                     <Trash2 className="w-3.5 h-3.5" />
                   </span>
                   <span className="flex-1 text-left">Recently Deleted</span>
                   {deletedPages.length > 0 && (
-                    <span className="text-[11px] font-mono tabular-nums not-italic text-slate-400">
+                    <span className="text-[11px] font-mono tabular-nums not-italic text-[#7F8C6A] dark:text-[#C8B48A]">
                       {deletedPages.length}
                     </span>
                   )}
@@ -560,20 +560,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* Main Gallery Area */}
         <main className="flex-1 relative overflow-y-auto px-8 lg:px-12 pt-8 pb-28">
           <div className="max-w-6xl space-y-8">
-            {/* Title, Editable Description, Quiet Date (Zero Sorting Controls!) */}
+            {/* Title, Editable Description, Quiet Date */}
             <div className="space-y-2">
               {nav.kind === 'folder' && selectedFolder && (
                 <button
                   type="button"
                   onClick={() => setNav({ kind: 'all' })}
-                  className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+                  className="text-xs font-normal text-[#647268] dark:text-[#9AA69E] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
                 >
                   W Board /
                 </button>
               )}
 
               <div className="flex items-center justify-between gap-4">
-                <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                <h1 className="text-2xl font-semibold tracking-tight text-[#1A2420] dark:text-[#F5F0E6]">
                   {headerTitle}
                 </h1>
 
@@ -600,7 +600,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       if (e.key === 'Enter') commitDescription();
                       if (e.key === 'Escape') setEditingDesc(false);
                     }}
-                    className="w-full max-w-xl bg-transparent border-b border-blue-500 text-sm text-slate-700 dark:text-slate-200 py-0.5 outline-none"
+                    className="w-full max-w-xl bg-transparent border-b border-[#7F8C6A] text-sm text-[#1A2420] dark:text-[#F5F0E6] py-0.5 outline-none"
                   />
                 ) : (
                   <button
@@ -609,23 +609,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       setDescDraft(headerDescription);
                       setEditingDesc(true);
                     }}
-                    className="block text-left text-sm text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
+                    className="block text-left text-sm font-normal text-[#5E6B62] dark:text-[#B5BFB8] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
                   >
                     {headerDescription || 'Add notes or a description here.'}
                   </button>
                 )
               ) : (
-                <p className="text-sm text-slate-500 dark:text-slate-400">{headerDescription}</p>
+                <p className="text-sm text-[#5E6B62] dark:text-[#A4AFA7]">{headerDescription}</p>
               )}
 
               {canEditHeaderDescription && (
-                <div className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
+                <div className="text-xs text-[#738077] dark:text-[#8E9B92] tabular-nums">
                   Created {formatShortDate(headerCreatedAt)}
                 </div>
               )}
             </div>
 
-            {/* Folder Collage Grid (Shown on Root Home Screen just like attached Concepts image) */}
+            {/* Folder Collage Grid */}
             {nav.kind === 'all' && (
               <section className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
@@ -641,10 +641,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         key={nb.id}
                         type="button"
                         onClick={() => setNav({ kind: 'folder', notebookId: nb.id })}
-                        className="group text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-xl"
+                        className="group text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#7F8C6A] rounded-xl"
                       >
-                        {/* Signature 3-Pane Collage Card (1 large left + 2 stacked right) */}
-                        <div className="aspect-[16/10] w-full rounded-lg overflow-hidden border border-slate-200 dark:border-white/[0.08] bg-[#1C2126] grid grid-cols-3 gap-[2px] group-hover:border-slate-400 dark:group-hover:border-white/25 transition-all duration-150 group-hover:-translate-y-0.5 shadow-sm">
+                        <div className="aspect-[16/10] w-full rounded-xl overflow-hidden border border-[#DCD4C0] dark:border-[#2C3934] bg-[#1A221F] grid grid-cols-3 gap-[2px] group-hover:border-[#7F8C6A] dark:group-hover:border-[#C8B48A]/55 transition-all duration-150 group-hover:-translate-y-0.5 shadow-sm">
                           <div className="col-span-2 h-full overflow-hidden">
                             <NoteThumbnail
                               page={p0}
@@ -676,12 +675,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         </div>
 
                         <div className="mt-2.5 px-0.5 space-y-0.5">
-                          <div className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          <div className="text-sm font-semibold text-[#1A2420] dark:text-[#F5F0E6] truncate">
                             {nb.name}
                           </div>
-                          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          <div className="flex items-center gap-1.5 text-xs font-normal text-[#647268] dark:text-[#96A29A] tabular-nums">
                             <span>{formatShortDate(latestTs)}</span>
-                            <Folder className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
+                            <Folder className="w-3 h-3 text-[#7F8C6A] shrink-0" />
                             <span>·</span>
                             <span>
                               {nbPages.length} {nbPages.length === 1 ? 'note' : 'notes'}
@@ -695,19 +694,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </section>
             )}
 
-            {/* Notes Grid (Direct 1-Click to Open Writing Page — shown below folders on Home, or as main list inside a Folder / Recent / Deleted) */}
+            {/* Notes Grid */}
             <section className="space-y-4">
               {nav.kind === 'all' && activePages.length > 0 && (
-                <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
-                  <h2 className="font-display text-sm font-semibold text-slate-700 dark:text-slate-300">
+                <div className="pt-2 border-t border-[#DFD7C5] dark:border-[#26322E]">
+                  <h2 className="text-sm font-semibold text-[#4A5950] dark:text-[#B4BFB8]">
                     All Notes
                   </h2>
                 </div>
               )}
 
               {displayedNotes.length === 0 ? (
-                <div className="py-16 flex flex-col items-center justify-center text-center space-y-3 border border-dashed border-slate-300 dark:border-white/10 rounded-xl">
-                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                <div className="py-16 flex flex-col items-center justify-center text-center space-y-3 border border-dashed border-[#CFC6B2] dark:border-[#2E3C37] rounded-xl">
+                  <p className="text-sm text-[#647268] dark:text-[#96A29A]">
                     {nav.kind === 'deleted'
                       ? 'No recently deleted notes.'
                       : 'No notes here yet. Start a new note and it will autosave automatically.'}
@@ -716,7 +715,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <button
                       type="button"
                       onClick={handlePrimaryNewNote}
-                      className="px-4 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity"
+                      className="px-4 py-2 rounded-lg bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] text-xs font-medium hover:opacity-90 transition-opacity"
                     >
                       Create First Note
                     </button>
@@ -739,7 +738,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           nav.kind === 'deleted' ? '' : 'cursor-pointer hover:-translate-y-0.5'
                         }`}
                       >
-                        <div className="relative aspect-[16/10] w-full rounded-lg overflow-hidden border border-slate-200 dark:border-white/[0.08] bg-[#1C2126] group-hover:border-slate-400 dark:group-hover:border-white/25 transition-colors shadow-sm">
+                        <div className="relative aspect-[16/10] w-full rounded-xl overflow-hidden border border-[#DCD4C0] dark:border-[#2C3934] bg-[#1A221F] group-hover:border-[#7F8C6A] dark:group-hover:border-[#C8B48A]/55 transition-colors shadow-sm">
                           <NoteThumbnail
                             page={pg}
                             content={contentsCache[pg.id]}
@@ -758,7 +757,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                   type="button"
                                   title="Restore note"
                                   onClick={() => onRestorePage(pg.id)}
-                                  className="px-2 py-1 rounded-md bg-slate-900/90 text-white text-[11px] font-medium flex items-center gap-1 hover:bg-blue-600 transition-colors"
+                                  className="px-2 py-1 rounded-md bg-[#141918]/90 text-[#F5F0E6] text-[11px] font-medium flex items-center gap-1 hover:bg-[#1E3B2F] transition-colors"
                                 >
                                   <RotateCcw className="w-3 h-3" />
                                   Restore
@@ -767,7 +766,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                   type="button"
                                   title="Delete permanently"
                                   onClick={() => onPermanentDeletePage(pg.id)}
-                                  className="p-1.5 rounded-md bg-slate-900/90 text-red-400 hover:bg-red-600 hover:text-white transition-colors"
+                                  className="p-1.5 rounded-md bg-[#141918]/90 text-red-400 hover:bg-red-600 hover:text-white transition-colors"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -781,7 +780,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                     setPageTitleDraft(pg.title);
                                     setRenamingPageId(pg.id);
                                   }}
-                                  className="p-1.5 rounded-md bg-slate-900/85 text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
+                                  className="p-1.5 rounded-md bg-[#141918]/85 text-[#E5E0D5] hover:bg-[#24312C] hover:text-[#F5F0E6] transition-colors"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
@@ -789,7 +788,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                   type="button"
                                   title="Move to Recently Deleted"
                                   onClick={() => onSoftDeletePage(pg.id)}
-                                  className="p-1.5 rounded-md bg-slate-900/85 text-slate-200 hover:bg-red-600 hover:text-white transition-colors"
+                                  className="p-1.5 rounded-md bg-[#141918]/85 text-[#E5E0D5] hover:bg-red-600 hover:text-white transition-colors"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -816,15 +815,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                 }
                                 if (e.key === 'Escape') setRenamingPageId(null);
                               }}
-                              className="w-full px-1.5 py-0.5 text-xs font-semibold rounded bg-white dark:bg-[#1E1E24] border border-blue-500 outline-none"
+                              className="w-full px-1.5 py-0.5 text-xs font-semibold rounded bg-[#FCFBF8] dark:bg-[#141A18] border border-[#7F8C6A] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
                             />
                           ) : (
-                            <div className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            <div className="text-sm font-semibold text-[#1A2420] dark:text-[#F5F0E6] truncate">
                               {pg.title}
                             </div>
                           )}
 
-                          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          <div className="flex items-center gap-1.5 text-xs text-[#647268] dark:text-[#96A29A] tabular-nums">
                             <span>{formatShortDate(pg.updatedAt || pg.createdAt)}</span>
                             {folderName && nav.kind !== 'folder' && (
                               <>
@@ -842,22 +841,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </section>
           </div>
 
-          {/* Signature Floating Bottom-Center "+ New Note | v" Action */}
+          {/* Floating Bottom-Center "+ New Note | v" Action */}
           {nav.kind !== 'deleted' && (
             <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30">
               {newMenuOpen && (
                 <>
                   <div className="fixed inset-0 z-20" onMouseDown={() => setNewMenuOpen(false)} />
-                  <div className="absolute bottom-12 right-0 z-30 w-44 p-1.5 rounded-xl bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-white/10 shadow-2xl text-xs space-y-0.5">
+                  <div className="absolute bottom-12 right-0 z-30 w-44 p-1.5 rounded-xl bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#31403A] shadow-2xl text-xs space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
                         setNewMenuOpen(false);
                         handlePrimaryNewNote();
                       }}
-                      className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                      className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 text-[#26342D] dark:text-[#E5E0D5] hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                     >
-                      <Plus className="w-3.5 h-3.5" />
+                      <Plus className="w-3.5 h-3.5 text-[#7F8C6A] dark:text-[#C8B48A]" />
                       New Note
                     </button>
                     <button
@@ -867,25 +866,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         setDeviceOpen(true);
                         setCreatingFolder(true);
                       }}
-                      className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                      className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 text-[#26342D] dark:text-[#E5E0D5] hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
                     >
-                      <FolderPlus className="w-3.5 h-3.5" />
+                      <FolderPlus className="w-3.5 h-3.5 text-[#7F8C6A] dark:text-[#C8B48A]" />
                       New Folder
                     </button>
                   </div>
                 </>
               )}
 
-              <div className="inline-flex items-center rounded-full bg-slate-900 dark:bg-[#0E0E10] text-white border border-slate-700/80 dark:border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.42)] overflow-hidden">
+              <div className="inline-flex items-center rounded-full bg-[#1E3B2F] dark:bg-[#24312C] text-[#F5F0E6] border border-[#2F5243] dark:border-[#3D5049] shadow-[0_8px_28px_rgba(0,0,0,0.42)] overflow-hidden">
                 <button
                   type="button"
                   onClick={handlePrimaryNewNote}
-                  className="pl-4 pr-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold hover:bg-white/10 transition-colors whitespace-nowrap"
+                  className="pl-4 pr-3.5 py-2.5 flex items-center gap-2 text-xs font-medium hover:bg-white/10 transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
                   <span>New Note</span>
                 </button>
-                <span className="w-px h-4 bg-white/15" />
+                <span className="w-px h-4 bg-[#F5F0E6]/20" />
                 <button
                   type="button"
                   aria-label="More create options"

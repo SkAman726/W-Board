@@ -195,10 +195,10 @@ const EditablePxValue: React.FC<{
             if (e.key === 'Enter') commit();
             if (e.key === 'Escape') setEditing(false);
           }}
-          className="w-14 px-1.5 py-0.5 text-right rounded bg-slate-100 dark:bg-[#11151E] border border-blue-500 font-mono tabular-nums text-[11px] font-semibold text-slate-900 dark:text-white outline-none"
+          className="w-14 px-1.5 py-0.5 text-right rounded bg-[#EFE9DC] dark:bg-[#141A18] border border-[#7F8C6A] dark:border-[#C8B48A] font-mono tabular-nums text-[11px] font-semibold text-[#1A2420] dark:text-[#F5F0E6] outline-none"
           aria-label="Enter exact pixel width"
         />
-        <span className="font-mono text-[10px] text-slate-400">px</span>
+        <span className="font-mono text-[10px] text-[#6B7870] dark:text-[#8E9B93]">px</span>
       </span>
     );
   }
@@ -211,7 +211,7 @@ const EditablePxValue: React.FC<{
         setEditing(true);
       }}
       title="Click to type exact px width"
-      className="px-1.5 py-0.5 -mr-1 rounded font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-100 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 border border-transparent hover:border-blue-500/30 transition-colors cursor-text"
+      className="px-1.5 py-0.5 -mr-1 rounded font-mono tabular-nums font-semibold text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#C8B48A]/20 hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] border border-transparent hover:border-[#C8B48A]/40 transition-colors cursor-text"
     >
       {decimals > 0 ? value.toFixed(decimals) : Math.round(value)} px
     </button>
@@ -238,16 +238,16 @@ const WidthStrokePreview: React.FC<{
 
   if (isEraser) {
     const visualRadius = Math.min(22, Math.max(3, eraserSize * 0.5));
-    const accent = eraserMode === 'partial-eraser' ? '#F59E0B' : '#EF4444';
+    const accent = eraserMode === 'partial-eraser' ? '#C8B48A' : '#E07A5F';
     return (
-      <div className="h-14 w-full rounded-xl bg-slate-100/90 dark:bg-[#11151E] border border-slate-200/80 dark:border-[#252D3D] flex items-center justify-center overflow-hidden relative">
+      <div className="h-14 w-full rounded-xl bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#283530] flex items-center justify-center overflow-hidden relative">
         <div
           className="rounded-full transition-all duration-100"
           style={{
             width: visualRadius * 2,
             height: visualRadius * 2,
             border: `1.5px solid ${accent}`,
-            backgroundColor: eraserMode === 'partial-eraser' ? 'rgba(245,158,11,0.14)' : 'rgba(239,68,68,0.14)',
+            backgroundColor: eraserMode === 'partial-eraser' ? 'rgba(200,180,138,0.16)' : 'rgba(224,122,95,0.16)',
           }}
         />
       </div>
@@ -258,8 +258,8 @@ const WidthStrokePreview: React.FC<{
     <div
       className={`h-14 w-full rounded-xl border flex items-center justify-center overflow-hidden relative ${
         isLightStroke
-          ? 'bg-[#161B24] border-slate-700/80'
-          : 'bg-slate-50 dark:bg-[#232A37] border-slate-200/80 dark:border-[#303A4D]'
+          ? 'bg-[#141918] border-[#2E3C37]'
+          : 'bg-[#F5F0E6] dark:bg-[#24312C] border-[#DFD7C5] dark:border-[#32423D]'
       }`}
     >
       <svg viewBox="0 0 200 56" className="w-full h-full" aria-hidden="true">
@@ -312,7 +312,6 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   const [colorFanOpen, setColorFanOpen] = useState(false);
   const [colorMode, setColorMode] = useState<'copic' | 'hsl' | 'rgb'>('copic');
   const [activePopover, setActivePopover] = useState<null | 'width' | 'smoothness' | 'opacity' | 'all'>(null);
-  const [newPresetName, setNewPresetName] = useState('');
 
   // Press-and-hold drag state for repositioning the radial wheel anywhere on canvas
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -502,7 +501,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   const workspaceH = parentEl?.clientHeight || parentSize.height;
   const wheelCenterX = workspaceW - wheelPos.right - WHEEL_SIZE / 2;
   const isOnLeftSide = wheelCenterX < workspaceW / 2;
-  const openPopoverAbove = wheelPos.top > workspaceH - 340;
+  const openPopoverAbove = wheelPos.top > workspaceH - 360;
 
   const fanCx = isOnLeftSide ? cx : 580 - cx;
   const fanCy = cy;
@@ -574,8 +573,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                 {/* Subtle translucent backing arc centered on the wheel hub */}
                 <path
                   d={wedgePath(fanCx, fanCy, rOut + 6, 444, fanBackingStart, fanBackingEnd)}
-                  fill="rgba(16, 20, 28, 0.86)"
-                  stroke="rgba(255,255,255,0.08)"
+                  fill="rgba(20, 26, 24, 0.90)"
+                  stroke="rgba(200, 180, 138, 0.16)"
                   strokeWidth={1}
                   className="pointer-events-auto"
                 />
@@ -596,7 +595,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                       <path
                         d={wedgePath(fanCx, fanCy, 228, 268, startA, endA)}
                         fill={sw.hex}
-                        stroke={selected ? '#3B82F6' : 'rgba(15,23,42,0.45)'}
+                        stroke={selected ? '#C8B48A' : 'rgba(15,23,20,0.45)'}
                         strokeWidth={selected ? 2.5 : 0.8}
                       />
                       <text
@@ -662,16 +661,16 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                 animate={{ opacity: 1, scale: 1, x: 0 }}
                 exit={{ opacity: 0, scale: 0.9, x: isOnLeftSide ? -18 : 18 }}
                 transition={{ type: 'spring', stiffness: 440, damping: 30 }}
-                className={`pointer-events-auto absolute top-2 ${isOnLeftSide ? 'left-[204px]' : 'right-[204px]'} w-72 bg-white/95 dark:bg-[#161B24]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-4`}
+                className={`pointer-events-auto absolute top-2 ${isOnLeftSide ? 'left-[204px]' : 'right-[204px]'} w-72 bg-[#FCFBF8]/95 dark:bg-[#1C2522]/95 backdrop-blur-md border border-[#DFD7C5] dark:border-[#2E3C37] rounded-2xl shadow-2xl p-4`}
               >
                 <div className="flex items-center justify-between mb-3">
-                  <span className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  <span className="font-display text-xs font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                     {colorMode === 'hsl' ? 'HSL Color Wheel' : 'RGB & Swatches'}
                   </span>
                   <button
                     type="button"
                     onClick={() => setColorFanOpen(false)}
-                    className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                    className="p-1 rounded text-[#6B7870] dark:text-[#8E9B93] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -703,8 +702,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   onClick={() => setColorMode(m)}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide transition-colors ${
                     colorMode === m
-                      ? 'bg-slate-700 dark:bg-[#2F3747] text-white shadow'
-                      : 'text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white/75 dark:bg-[#141821]/80'
+                      ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] shadow'
+                      : 'text-[#4B5850] dark:text-[#B5BFB8] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] bg-[#FCFBF8]/85 dark:bg-[#19211F]/90 border border-[#DFD7C5]/70 dark:border-[#2E3C37]/70'
                   }`}
                 >
                   {m}
@@ -718,15 +717,15 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
       {/* FOCUSED SINGLE-SLIDER POPOVERS (Width / Pressure / Opacity) OR FULL SETTINGS */}
       {activePopover && (
         <>
-          <div className="fixed inset-0 z-20" onMouseDown={() => setActivePopover(null)} />
+          <div className="fixed inset-0 z-40" onMouseDown={() => setActivePopover(null)} />
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className={`absolute ${openPopoverAbove ? 'bottom-[200px]' : 'top-[200px]'} ${isOnLeftSide ? 'left-0' : 'right-0'} z-40 w-60 bg-white/95 dark:bg-[#171C26]/95 backdrop-blur-md border border-slate-200 dark:border-[#2C3445] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs`}
+            className={`absolute ${openPopoverAbove ? 'bottom-[232px]' : 'top-[232px]'} ${isOnLeftSide ? 'left-0' : 'right-0'} z-50 w-60 bg-[#FCFBF8]/95 dark:bg-[#1C2522]/95 backdrop-blur-md border border-[#DFD7C5] dark:border-[#2E3C37] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs`}
           >
             {activePopover === 'width' ? (
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                  <span className="font-display font-semibold text-slate-900 dark:text-white">
+                <div className="flex items-center justify-between text-[#4B5850] dark:text-[#B5BFB8]">
+                  <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                     {isEraserActive ? 'Eraser Size' : 'Pen Width'}
                   </span>
                   {isEraserActive ? (
@@ -763,7 +762,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     max={64}
                     value={Math.min(64, Math.max(6, eraserSize))}
                     onChange={(e) => onChangeEraserSize(Number(e.target.value))}
-                    className="w-full accent-blue-500"
+                    className="w-full accent-[#7F8C6A]"
                   />
                 ) : (
                   <input
@@ -773,17 +772,17 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     step={0.5}
                     value={Math.min(activeTool === 'highlighter' ? 48 : 32, Math.max(0.5, size))}
                     onChange={(e) => onChangeSize(Number(e.target.value))}
-                    className="w-full accent-blue-500"
+                    className="w-full accent-[#7F8C6A]"
                   />
                 )}
               </div>
             ) : activePopover === 'smoothness' ? (
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                  <span className="font-display font-semibold text-slate-900 dark:text-white">
+                <div className="flex items-center justify-between text-[#4B5850] dark:text-[#B5BFB8]">
+                  <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                     Smoothness
                   </span>
-                  <span className="font-mono tabular-nums font-semibold text-blue-600 dark:text-blue-400">
+                  <span className="font-mono tabular-nums font-semibold text-[#1E3B2F] dark:text-[#C8B48A]">
                     {smoothness}%
                   </span>
                 </div>
@@ -794,10 +793,10 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   step={1}
                   value={smoothness}
                   onChange={(e) => onChangeSmoothness(Number(e.target.value))}
-                  className="w-full accent-blue-500"
+                  className="w-full accent-[#7F8C6A]"
                 />
                 <div className="flex items-center justify-between gap-1 text-[10px]">
-                  <span className="text-slate-500 dark:text-slate-400">
+                  <span className="text-[#6B7870] dark:text-[#8E9B93]">
                     {smoothness === 0
                       ? 'Raw Ink'
                       : smoothness >= 100
@@ -812,8 +811,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         onClick={() => onChangeSmoothness(v)}
                         className={`px-1.5 py-0.5 rounded font-mono transition-colors ${
                           smoothness === v
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-slate-100 dark:bg-[#222938] text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#2C3546]'
+                            ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                            : 'bg-[#EFE9DC] dark:bg-[#24312C] text-[#4B5850] dark:text-[#B5BFB8] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
                         }`}
                       >
                         {v}%
@@ -824,11 +823,11 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
               </div>
             ) : activePopover === 'opacity' ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                  <span className="font-display font-semibold text-slate-900 dark:text-white">
+                <div className="flex items-center justify-between text-[#4B5850] dark:text-[#B5BFB8]">
+                  <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                     Opacity
                   </span>
-                  <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-100">
+                  <span className="font-mono tabular-nums font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                     {Math.round(opacity * 100)}%
                   </span>
                 </div>
@@ -839,19 +838,19 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   step={0.02}
                   value={opacity}
                   onChange={(e) => onChangeOpacity(Number(e.target.value))}
-                  className="w-full accent-blue-500"
+                  className="w-full accent-[#7F8C6A]"
                 />
               </div>
             ) : (
               <>
                 <div className="flex items-center justify-between">
-                  <span className="font-display font-semibold text-slate-900 dark:text-white capitalize">
+                  <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6] capitalize">
                     {activeTool.replace('-', ' ')} Settings
                   </span>
                   <button
                     type="button"
                     onClick={() => setActivePopover(null)}
-                    className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                    className="text-[#6B7870] dark:text-[#8E9B93] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -859,14 +858,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
 
                 {isEraserActive ? (
               <>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#222938]">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18]">
                   <button
                     type="button"
                     onClick={() => onSelectTool('stroke-eraser')}
-                    className={`py-1 rounded font-medium ${
+                    className={`py-1 rounded transition-colors ${
                       activeTool === 'stroke-eraser'
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300'
+                        ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                        : 'text-[#4B5850] dark:text-[#B5BFB8]'
                     }`}
                   >
                     Whole Stroke
@@ -874,17 +873,17 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => onSelectTool('partial-eraser')}
-                    className={`py-1 rounded font-medium ${
+                    className={`py-1 rounded transition-colors ${
                       activeTool === 'partial-eraser'
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300'
+                        ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                        : 'text-[#4B5850] dark:text-[#B5BFB8]'
                     }`}
                   >
                     Partial Ink
                   </button>
                 </div>
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
                     <span>Eraser Size</span>
                     <EditablePxValue
                       value={eraserSize}
@@ -909,7 +908,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     max={64}
                     value={Math.min(64, Math.max(6, eraserSize))}
                     onChange={(e) => onChangeEraserSize(Number(e.target.value))}
-                    className="w-full accent-blue-500"
+                    className="w-full accent-[#7F8C6A]"
                   />
                 </div>
               </>
@@ -917,7 +916,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
               <>
                 {/* Size with live preview & click-to-type exact px */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
                     <span>Width</span>
                     <EditablePxValue
                       value={size}
@@ -943,13 +942,13 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     step={0.5}
                     value={Math.min(activeTool === 'highlighter' ? 48 : 32, Math.max(0.5, size))}
                     onChange={(e) => onChangeSize(Number(e.target.value))}
-                    className="w-full accent-blue-500"
+                    className="w-full accent-[#7F8C6A]"
                   />
                 </div>
 
                 {/* Opacity */}
                 <div className="space-y-1">
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <div className="flex justify-between text-[#6B7870] dark:text-[#8E9B93]">
                     <span>Opacity</span>
                     <span className="font-mono tabular-nums">{Math.round(opacity * 100)}%</span>
                   </div>
@@ -960,13 +959,13 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     step={0.02}
                     value={opacity}
                     onChange={(e) => onChangeOpacity(Number(e.target.value))}
-                    className="w-full accent-blue-500"
+                    className="w-full accent-[#7F8C6A]"
                   />
                 </div>
 
                 {/* Smoothness (0% Raw -> 100% Straight Line) */}
                 <div className="space-y-1">
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <div className="flex justify-between text-[#6B7870] dark:text-[#8E9B93]">
                     <span>Smoothness</span>
                     <span className="font-mono tabular-nums">{smoothness}%</span>
                   </div>
@@ -977,115 +976,21 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     step={1}
                     value={smoothness}
                     onChange={(e) => onChangeSmoothness(Number(e.target.value))}
-                    className="w-full accent-blue-500"
+                    className="w-full accent-[#7F8C6A]"
                   />
                 </div>
 
-                {onOpenDrawingSettings && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActivePopover(null);
-                      onOpenDrawingSettings();
-                    }}
-                    className="w-full py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-[#222938] hover:bg-slate-200 dark:hover:bg-[#2C3546] text-[11px] font-medium text-slate-700 dark:text-slate-200 text-left flex items-center justify-between transition-colors"
-                  >
-                    <span>Drawing &amp; Pressure Settings</span>
-                    <span className="text-[10px] text-blue-500">Open →</span>
-                  </button>
-                )}
-
                 {activeTool === 'pencil' && (
-                  <label className="flex items-center justify-between text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <label className="flex items-center justify-between text-[#1A2420] dark:text-[#F5F0E6] cursor-pointer">
                     <span>Graphite Grain</span>
                     <input
                       type="checkbox"
                       checked={pencilTextured}
                       onChange={(e) => onChangePencilTextured(e.target.checked)}
-                      className="accent-blue-500"
+                      className="accent-[#7F8C6A]"
                     />
                   </label>
                 )}
-
-                {/* Quick extra tools (Laser / Select Box / Save Preset) */}
-                <div className="pt-2 border-t border-slate-200 dark:border-[#2A3244] space-y-2">
-                  <div className="grid grid-cols-3 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onSelectTool('select')}
-                      className={`py-1 rounded text-[11px] font-medium ${
-                        activeTool === 'select'
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 dark:bg-[#222938] text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      Select
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelectTool('partial-eraser')}
-                      className="py-1 rounded text-[11px] font-medium bg-slate-100 dark:bg-[#222938] text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#2C3546]"
-                    >
-                      Part Erase
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelectTool('laser')}
-                      className={`py-1 rounded text-[11px] font-medium ${
-                        activeTool === 'laser'
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 dark:bg-[#222938] text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      Laser
-                    </button>
-                  </div>
-
-                  {/* Quick Pen Presets */}
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {penPresets.slice(0, 6).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => onSelectPreset(p)}
-                        title={p.name}
-                        className={`w-6 h-6 rounded-full border flex items-center justify-center ${
-                          activePresetId === p.id
-                            ? 'ring-2 ring-blue-500 border-white'
-                            : 'border-slate-300 dark:border-[#3A435B]'
-                        }`}
-                        style={{ backgroundColor: p.color, opacity: Math.max(0.45, p.opacity) }}
-                      />
-                    ))}
-                  </div>
-
-                  <div className="flex gap-1">
-                    <input
-                      value={newPresetName}
-                      onChange={(e) => setNewPresetName(e.target.value)}
-                      placeholder="Save pen preset..."
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && newPresetName.trim()) {
-                          onSavePreset(newPresetName.trim());
-                          setNewPresetName('');
-                        }
-                      }}
-                      className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-100 dark:bg-[#11151D] border border-slate-200 dark:border-[#2A3244] text-[11px] outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (newPresetName.trim()) {
-                          onSavePreset(newPresetName.trim());
-                          setNewPresetName('');
-                        }
-                      }}
-                      className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-medium"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </div>
               </>
             )}
               </>
@@ -1109,14 +1014,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
         style={{ width: W, height: W }}
         title="Press and hold to move toolbar"
       >
-        <svg viewBox={`0 0 ${W} ${W}`} className="w-full h-full drop-shadow-[0_10px_28px_rgba(0,0,0,0.45)]">
-          {/* Outer dark translucent disc backing */}
+        <svg viewBox={`0 0 ${W} ${W}`} className="w-full h-full drop-shadow-[0_12px_30px_rgba(0,0,0,0.5)]">
+          {/* Outer matte forest-charcoal disc backing */}
           <circle
             cx={cx}
             cy={cy}
             r={rOut + 2}
-            className={`fill-slate-100/95 dark:fill-[#1A2029]/95 transition-colors ${
-              isDraggingWheel ? 'stroke-blue-500' : 'stroke-slate-300 dark:stroke-[#2D3646]'
+            className={`fill-[#EFE9DC]/95 dark:fill-[#1A221F]/95 transition-colors ${
+              isDraggingWheel ? 'stroke-[#C8B48A]' : 'stroke-[#CFC6B3] dark:stroke-[#2E3B36]'
             }`}
             strokeWidth={isDraggingWheel ? 2 : 1}
           />
@@ -1148,11 +1053,11 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   d={wedgePath(cx, cy, rIn, rOut, sA, eA)}
                   className={
                     isActive
-                      ? 'fill-[#F5F5F0] dark:fill-[#F5F4EE] transition-colors'
-                      : 'fill-white/90 dark:fill-[#222A35] hover:fill-slate-200 dark:hover:fill-[#2C3645] transition-colors'
+                      ? 'fill-[#DFC99D] dark:fill-[#DFC99D] transition-colors'
+                      : 'fill-[#FCFBF8]/95 dark:fill-[#222C28] hover:fill-[#E8E0CF] dark:hover:fill-[#2B3833] transition-colors'
                   }
-                  stroke="rgba(15,23,42,0.28)"
-                  strokeWidth={0.8}
+                  stroke="rgba(14,20,18,0.42)"
+                  strokeWidth={0.85}
                 />
                 {slot.sizeLabel && (
                   <text
@@ -1164,8 +1069,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     fontWeight="600"
                     className={
                       isActive
-                        ? 'fill-slate-900 font-mono pointer-events-none'
-                        : 'fill-slate-500 dark:fill-slate-400 font-mono pointer-events-none'
+                        ? 'fill-[#141918] font-mono pointer-events-none'
+                        : 'fill-[#6B7870] dark:fill-[#8E9B93] font-mono pointer-events-none'
                     }
                   >
                     {isActive ? formatSlotWidth(displaySize) : slot.sizeLabel}
@@ -1186,8 +1091,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         <Icon
                           className={`w-4 h-4 ${
                             isActive
-                              ? 'text-slate-900'
-                              : 'text-slate-600 dark:text-slate-300'
+                              ? 'text-[#141918]'
+                              : 'text-[#4B5850] dark:text-[#D5DBD6]'
                           }`}
                         />
                       );
@@ -1206,16 +1111,16 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           >
             <path
               d={wedgePath(cx, cy, rIn, rOut, undoArc[0], undoArc[1])}
-              className="fill-slate-200/80 dark:fill-[#1F2631] hover:fill-slate-300 dark:hover:fill-[#2C3645] transition-colors"
-              stroke="rgba(15,23,42,0.28)"
-              strokeWidth={0.8}
+              className="fill-[#E8E0CF]/85 dark:fill-[#1E2724] hover:fill-[#DDD3BF] dark:hover:fill-[#2A3732] transition-colors"
+              stroke="rgba(14,20,18,0.42)"
+              strokeWidth={0.85}
             />
             {(() => {
               const p = polarToCartesian(cx, cy, (rIn + rOut) / 2, (undoArc[0] + undoArc[1]) / 2);
               return (
                 <foreignObject x={p.x - 8.5} y={p.y - 8.5} width={17} height={17} className="pointer-events-none">
                   <div className="w-full h-full flex items-center justify-center">
-                    <Undo2 className="w-4 h-4 text-slate-700 dark:text-slate-200" />
+                    <Undo2 className="w-4 h-4 text-[#4B5850] dark:text-[#D5DBD6]" />
                   </div>
                 </foreignObject>
               );
@@ -1230,16 +1135,16 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           >
             <path
               d={wedgePath(cx, cy, rIn, rOut, redoArc[0], redoArc[1])}
-              className="fill-slate-200/80 dark:fill-[#1F2631] hover:fill-slate-300 dark:hover:fill-[#2C3645] transition-colors"
-              stroke="rgba(15,23,42,0.28)"
-              strokeWidth={0.8}
+              className="fill-[#E8E0CF]/85 dark:fill-[#1E2724] hover:fill-[#DDD3BF] dark:hover:fill-[#2A3732] transition-colors"
+              stroke="rgba(14,20,18,0.42)"
+              strokeWidth={0.85}
             />
             {(() => {
               const p = polarToCartesian(cx, cy, (rIn + rOut) / 2, (redoArc[0] + redoArc[1]) / 2);
               return (
                 <foreignObject x={p.x - 8.5} y={p.y - 8.5} width={17} height={17} className="pointer-events-none">
                   <div className="w-full h-full flex items-center justify-center">
-                    <Redo2 className="w-4 h-4 text-slate-700 dark:text-slate-200" />
+                    <Redo2 className="w-4 h-4 text-[#4B5850] dark:text-[#D5DBD6]" />
                   </div>
                 </foreignObject>
               );
@@ -1252,7 +1157,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
             cx={cx}
             cy={cy}
             r={rIn - 1}
-            className="fill-slate-200 dark:fill-[#2C3542] stroke-slate-300 dark:stroke-[#3A4556]"
+            className="fill-[#E5DEC9] dark:fill-[#28332F] stroke-[#CFC6B3] dark:stroke-[#384741]"
             strokeWidth={1}
           />
         </svg>
@@ -1267,8 +1172,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           title="Adjust pen width"
           className={`absolute top-[60px] left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[11px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'width'
-              ? 'bg-blue-600/20 text-blue-600 dark:text-blue-400'
-              : 'text-slate-800 dark:text-slate-100 hover:bg-black/10 dark:hover:bg-white/10'
+              ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
+              : 'text-[#1A2420] dark:text-[#F5F0E6] hover:bg-black/10 dark:hover:bg-white/10'
           }`}
         >
           {displaySize.toFixed(1)}
@@ -1283,7 +1188,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           }}
           title="Open color palette (COPIC, HSL, RGB)"
           className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full border-2 transition-transform hover:scale-110 shadow-md ${
-            colorFanOpen ? 'border-blue-500 scale-110' : 'border-white/90 dark:border-slate-200/80'
+            colorFanOpen ? 'border-[#C8B48A] scale-110' : 'border-[#FCFBF8]/90 dark:border-[#DFD7C5]/75'
           }`}
           style={{ backgroundColor: color }}
         />
@@ -1298,8 +1203,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           title="Adjust smoothness (0% raw — 100% straight line)"
           className={`absolute top-[134px] left-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'smoothness'
-              ? 'bg-blue-600/20 text-blue-600 dark:text-blue-400'
-              : 'text-slate-700 dark:text-slate-200 hover:text-blue-400 hover:bg-black/10 dark:hover:bg-white/10'
+              ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
+              : 'text-[#4B5850] dark:text-[#D5DBD6] hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] hover:bg-black/10 dark:hover:bg-white/10'
           }`}
         >
           {smoothness}%
@@ -1315,8 +1220,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           title="Adjust opacity"
           className={`absolute top-[134px] right-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'opacity'
-              ? 'bg-blue-600/20 text-blue-600 dark:text-blue-400'
-              : 'text-slate-700 dark:text-slate-200 hover:text-blue-400 hover:bg-black/10 dark:hover:bg-white/10'
+              ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
+              : 'text-[#4B5850] dark:text-[#D5DBD6] hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] hover:bg-black/10 dark:hover:bg-white/10'
           }`}
         >
           {Math.round(opacity * 100)}%

@@ -212,6 +212,61 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
 
   const lastTextDismissEventRef = useRef<PointerEvent | null>(null);
   const lastTextDismissTimeRef = useRef<number>(0);
+  const lastInkTextTapRef = useRef<{
+    clientX: number;
+    clientY: number;
+    time: number;
+    textBoxId: string;
+    strokeId: string;
+    wasTinyTap: boolean;
+  } | null>(null);
+
+  const findTextBoxAtScreen = useCallback((clientX: number, clientY: number, worldX: number, worldY: number): TextBoxObject | null => {
+    const tbs = contentRef.current.textBoxes;
+    if (tbs.length === 0) return null;
+
+    // 1. Prefer exact DOM bounding rects (handles wrapped multi-line & rotated text accurately)
+    if (containerRef.current) {
+      const nodes = containerRef.current.querySelectorAll<HTMLElement>('[data-textbox-id]');
+      const byId = new Map(tbs.map((tb) => [tb.id, tb]));
+      let best: TextBoxObject | null = null;
+      nodes.forEach((node) => {
+        const id = node.dataset.textboxId;
+        if (!id) return;
+        const tb = byId.get(id);
+        if (!tb) return;
+        const r = node.getBoundingClientRect();
+        if (
+          clientX >= r.left - 6 &&
+          clientX <= r.right + 6 &&
+          clientY >= r.top - 6 &&
+          clientY <= r.bottom + 6
+        ) {
+          if (!best || tb.zIndex >= best.zIndex) {
+            best = tb;
+          }
+        }
+      });
+      if (best) return best;
+    }
+
+    // 2. Fallback to world-coordinate bounds check
+    const pad = 6 / Math.max(0.25, viewportRef.current.scale);
+    let best: TextBoxObject | null = null;
+    for (const tb of tbs) {
+      if (
+        worldX >= tb.x - pad &&
+        worldX <= tb.x + tb.width + pad &&
+        worldY >= tb.y - pad &&
+        worldY <= tb.y + tb.height + pad
+      ) {
+        if (!best || tb.zIndex >= best.zIndex) {
+          best = tb;
+        }
+      }
+    }
+    return best;
+  }, []);
 
   const stopEditingTextBox = useCallback(
     (dismissEvent?: PointerEvent) => {
@@ -1242,7 +1297,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         rotation: 0,
         htmlContent: '',
         plainText: '',
-        fontFamily: '"DM Sans", sans-serif',
+        fontFamily: '"Nunito Sans", sans-serif',
         fontSize: 18,
         color: color,
         backgroundColor: 'transparent',
@@ -1369,6 +1424,37 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
 
     // Ink Tools (Pen, Pencil, Fountain, Brush, Highlighter)
     if (['pen', 'pencil', 'fountain', 'brush', 'highlighter'].includes(effectiveTool)) {
+      // Double-clicking any existing text box while a pen/ink tool is selected opens its rich-text editor & toolbar
+      const hitTextBox = findTextBoxAtScreen(e.clientX, e.clientY, world.x, world.y);
+      const prevTap = lastInkTextTapRef.current;
+      if (
+        hitTextBox &&
+        prevTap &&
+        prevTap.textBoxId === hitTextBox.id &&
+        now - prevTap.time <= 380 &&
+        Math.hypot(e.clientX - prevTap.clientX, e.clientY - prevTap.clientY) <= 18
+      ) {
+        e.preventDefault();
+        lastInkTextTapRef.current = null;
+        if (prevTap.wasTinyTap && prevTap.strokeId) {
+          const cleanedStrokes = contentRef.current.strokes.filter((s) => s.id !== prevTap.strokeId);
+          if (cleanedStrokes.length !== contentRef.current.strokes.length) {
+            const cleaned: PageContentData = {
+              ...contentRef.current,
+              strokes: cleanedStrokes,
+            };
+            contentRef.current = cleaned;
+            spatialIndexRef.current.rebuildFromPage(cleaned);
+            redrawCommitted();
+            onPreviewContent(cleaned);
+          }
+        }
+        onSelectionChange([{ kind: 'text', id: hitTextBox.id }]);
+        editingTextIdRef.current = hitTextBox.id;
+        setEditingTextId(hitTextBox.id);
+        return;
+      }
+
       onSelectionChange([]);
       snappedShapePreviewRef.current = null;
       holdAnchorRef.current = { x: world.x, y: world.y };
@@ -1397,9 +1483,21 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       const stabilizer = new RealtimeStrokeStabilizer(smoothness, useHardwarePressure);
       stabilizerRef.current = stabilizer;
       const initialPoints = stabilizer.begin(pt);
+      const newStrokeId = `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+      lastInkTextTapRef.current = hitTextBox
+        ? {
+            clientX: e.clientX,
+            clientY: e.clientY,
+            time: now,
+            textBoxId: hitTextBox.id,
+            strokeId: newStrokeId,
+            wasTinyTap: false,
+          }
+        : null;
 
       activeStrokeRef.current = {
-        id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: newStrokeId,
         tool: effectiveTool as StrokeObject['tool'],
         color,
         size,
@@ -1954,10 +2052,22 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
           onShapeConvertedRef.current?.(snapped, snappedDebug);
         }
       } else {
+        // Track whether this tap over a text box was just a tiny click (so a double-click can strip the stray dot)
+        if (lastInkTextTapRef.current && lastInkTextTapRef.current.strokeId === stroke.id) {
+          const pts = stroke.points;
+          const firstPt = pts[0];
+          const lastPt = pts[pts.length - 1];
+          const spanScreen =
+            firstPt && lastPt
+              ? Math.hypot(lastPt.x - firstPt.x, lastPt.y - firstPt.y) * viewportRef.current.scale
+              : 0;
+          lastInkTextTapRef.current.wasTinyTap = pts.length <= 5 && spanScreen <= 8;
+        }
         const next: PageContentData = {
           ...contentRef.current,
           strokes: [...contentRef.current.strokes, stroke],
         };
+        contentRef.current = next;
         onCommitContent(next, `Draw ${stroke.tool}`);
 
         // In Debug Mode, also analyze normal lifted strokes passively (without converting)

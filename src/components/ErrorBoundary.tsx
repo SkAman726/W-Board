@@ -25,18 +25,18 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="h-screen w-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#0B0D12] text-[#0F172A] dark:text-[#F1F5F9] p-6">
-          <div className="max-w-md w-full bg-white dark:bg-[#12151E] border border-slate-200 dark:border-[#252B3B] rounded-xl p-6 space-y-4">
-            <h2 className="font-display text-lg font-bold">Something interrupted W Board</h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 break-words">
+        <div className="h-screen w-screen flex items-center justify-center bg-[#F5F0E6] dark:bg-[#141918] text-[#1A2420] dark:text-[#F5F0E6] p-6">
+          <div className="max-w-md w-full bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2E3C37] rounded-2xl p-6 space-y-4 shadow-2xl">
+            <h2 className="font-display text-lg font-semibold">Something interrupted W Board</h2>
+            <p className="text-sm text-[#4B5850] dark:text-[#B5BFB8] break-words">
               {this.state.errorMessage}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-500 transition-colors whitespace-nowrap"
+              className="px-4 py-2 text-sm rounded-lg bg-[#1E3B2F] hover:bg-[#284D3E] dark:bg-[#C8B48A] dark:hover:bg-[#D5C198] text-[#F5F0E6] dark:text-[#141918] transition-colors whitespace-nowrap"
             >
-              Reload Studio
+              Reload W Board
             </button>
           </div>
         </div>
