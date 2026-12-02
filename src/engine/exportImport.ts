@@ -7,7 +7,12 @@ import type {
   Section,
 } from '../types';
 import { getFixedPageSize } from '../lib/defaults';
-import { drawPaperBackground, renderCommittedPage } from './inkRenderer';
+import {
+  ARTBOARD_ORIGIN_X,
+  ARTBOARD_ORIGIN_Y,
+  drawPaperBackground,
+  renderCommittedPage,
+} from './inkRenderer';
 import { getPageContentBounds } from './spatialIndex';
 
 // Render a full page (paper + images + highlighter + strokes + shapes + text boxes) to an offscreen canvas
@@ -38,6 +43,8 @@ export async function renderPageToCanvas(
 
   if (page.pageMode === 'fixed') {
     const dim = getFixedPageSize(page.pageSize, page.orientation, page.customWidth, page.customHeight);
+    worldX = ARTBOARD_ORIGIN_X;
+    worldY = ARTBOARD_ORIGIN_Y;
     width = dim.width;
     height = dim.height;
   } else {
@@ -51,9 +58,16 @@ export async function renderPageToCanvas(
     }
   }
 
+  // Cap backing pixel area safely for very large custom artboards while keeping Retina clarity
+  const maxPixels = 16_000_000;
+  const effectiveScale =
+    width * height * scale * scale > maxPixels
+      ? Math.max(1, Math.sqrt(maxPixels / Math.max(1, width * height)))
+      : scale;
+
   const out = document.createElement('canvas');
-  out.width = Math.round(width * scale);
-  out.height = Math.round(height * scale);
+  out.width = Math.round(width * effectiveScale);
+  out.height = Math.round(height * effectiveScale);
   const ctx = out.getContext('2d')!;
 
   const hiCanvas = document.createElement('canvas');
@@ -62,13 +76,13 @@ export async function renderPageToCanvas(
   const hiCtx = hiCanvas.getContext('2d')!;
 
   const viewport = {
-    x: -worldX * scale,
-    y: -worldY * scale,
-    scale,
+    x: -worldX * effectiveScale,
+    y: -worldY * effectiveScale,
+    scale: effectiveScale,
   };
 
-  // 1. Paper background + grid/template
-  drawPaperBackground(ctx, page, viewport, out.width, out.height, appTheme);
+  // 1. Paper background + grid/template (without editor artboard guide border)
+  drawPaperBackground(ctx, page, viewport, out.width, out.height, appTheme, false);
 
   // 2. Committed objects layer onto an intermediate canvas so we don't wipe paper
   const objCanvas = document.createElement('canvas');
@@ -140,13 +154,21 @@ export async function exportPageAsPNG(page: PageMeta, content: PageContentData, 
 export async function exportPageAsPDF(page: PageMeta, content: PageContentData, appTheme: 'dark' | 'light') {
   const canvas = await renderPageToCanvas(page, content, appTheme, 2);
   const imgData = canvas.toDataURL('image/jpeg', 0.94);
-  const landscape = canvas.width > canvas.height;
+  const pdfW =
+    page.pageMode === 'fixed'
+      ? getFixedPageSize(page.pageSize, page.orientation, page.customWidth, page.customHeight).width
+      : canvas.width / 2;
+  const pdfH =
+    page.pageMode === 'fixed'
+      ? getFixedPageSize(page.pageSize, page.orientation, page.customWidth, page.customHeight).height
+      : canvas.height / 2;
+  const landscape = pdfW > pdfH;
   const pdf = new jsPDF({
     orientation: landscape ? 'landscape' : 'portrait',
     unit: 'px',
-    format: [canvas.width / 2, canvas.height / 2],
+    format: [pdfW, pdfH],
   });
-  pdf.addImage(imgData, 'JPEG', 0, 0, canvas.width / 2, canvas.height / 2);
+  pdf.addImage(imgData, 'JPEG', 0, 0, pdfW, pdfH);
   pdf.save(`${sanitizeFileName(page.title)}.pdf`);
 }
 
@@ -164,8 +186,12 @@ export async function exportNotebookAsPDF(
     const content = await getContent(p.id);
     const canvas = await renderPageToCanvas(p, content, appTheme, 1.5);
     const imgData = canvas.toDataURL('image/jpeg', 0.9);
-    const w = canvas.width / 1.5;
-    const h = canvas.height / 1.5;
+    const fixedDim =
+      p.pageMode === 'fixed'
+        ? getFixedPageSize(p.pageSize, p.orientation, p.customWidth, p.customHeight)
+        : null;
+    const w = fixedDim ? fixedDim.width : canvas.width / 1.5;
+    const h = fixedDim ? fixedDim.height : canvas.height / 1.5;
     const orientation = w > h ? 'landscape' : 'portrait';
     if (!pdf) {
       pdf = new jsPDF({ orientation, unit: 'px', format: [w, h] });

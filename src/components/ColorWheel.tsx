@@ -215,7 +215,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
         <div className="w-full space-y-1">
           <div className="flex items-center justify-between text-[11px] text-[#6B7870] dark:text-[#8E9B93]">
             <span>Lightness</span>
-            <span className="font-mono tabular-nums">{Math.round(hsl.l)}%</span>
+            <span className="font-sans tabular-nums">{Math.round(hsl.l)}%</span>
           </div>
           <input
             type="range"
@@ -260,7 +260,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
               }
             }}
             aria-label="HEX color"
-            className="flex-1 min-w-0 px-2 py-1 text-xs font-mono tabular-nums rounded-md bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A] dark:focus:border-[#C8B48A]"
+            className="flex-1 min-w-0 px-2 py-1 text-xs font-sans tabular-nums rounded-md bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A] dark:focus:border-[#C8B48A]"
           />
           <button
             type="button"
@@ -287,7 +287,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
         <div className="grid grid-cols-3 gap-1.5">
           {(['r', 'g', 'b'] as const).map((ch) => (
             <label key={ch} className="flex items-center gap-1 px-1.5 py-1 rounded bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#283530]">
-              <span className="text-[10px] font-mono uppercase text-[#6B7870] dark:text-[#8E9B93]">{ch}</span>
+              <span className="text-[10px] font-sans uppercase text-[#6B7870] dark:text-[#8E9B93]">{ch}</span>
               <input
                 type="number"
                 min={0}
@@ -298,7 +298,7 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
                   const next = { ...rgb, [ch]: val };
                   onChange(rgbToHex(next.r, next.g, next.b));
                 }}
-                className="w-full min-w-0 bg-transparent text-xs font-mono tabular-nums text-[#1A2420] dark:text-[#F5F0E6] outline-none"
+                className="w-full min-w-0 bg-transparent text-xs font-sans tabular-nums text-[#1A2420] dark:text-[#F5F0E6] outline-none"
               />
             </label>
           ))}

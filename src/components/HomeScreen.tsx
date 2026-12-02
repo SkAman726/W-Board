@@ -12,7 +12,6 @@ import {
   RotateCcw,
   Smartphone,
   Trash2,
-  BookOpen,
 } from 'lucide-react';
 import { drawPaperBackground, drawShape, drawStroke, getCachedImage } from '../engine/inkRenderer';
 import { getPageContentBounds } from '../engine/spatialIndex';
@@ -341,7 +340,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 : 'bg-[#EFE9DC] dark:bg-[#222E2A] text-[#45534B] dark:text-[#C5CFC8] border-[#DFD7C5] dark:border-[#303E39] hover:bg-[#E4DCCB] dark:hover:bg-[#2B3A35]'
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5 opacity-85" />
+            <img
+              src="/logo.png"
+              alt="W Board"
+              className="w-4 h-4 rounded-[4px] object-cover shrink-0"
+            />
             <span className="font-semibold">W Board</span>
           </button>
         </div>
@@ -547,7 +550,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </span>
                   <span className="flex-1 text-left">Recently Deleted</span>
                   {deletedPages.length > 0 && (
-                    <span className="text-[11px] font-mono tabular-nums not-italic text-[#7F8C6A] dark:text-[#C8B48A]">
+                    <span className="text-[11px] font-sans tabular-nums not-italic text-[#7F8C6A] dark:text-[#C8B48A]">
                       {deletedPages.length}
                     </span>
                   )}

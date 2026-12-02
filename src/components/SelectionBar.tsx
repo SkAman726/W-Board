@@ -147,7 +147,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
           type="button"
           onClick={() => setOpenPopover((v) => (v === 'opacity' ? null : 'opacity'))}
           title="Opacity"
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-mono transition-colors ${
+          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-sans tabular-nums font-medium transition-colors ${
             openPopover === 'opacity'
               ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
               : 'text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'
@@ -160,7 +160,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
           <div className="absolute left-1/2 -translate-x-1/2 top-10 w-44 p-2.5 rounded-xl bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2E3C37] shadow-2xl space-y-1.5 z-40">
             <div className="flex items-center justify-between text-[11px] font-medium text-[#4B5850] dark:text-[#B5BFB8]">
               <span>Opacity</span>
-              <span className="font-mono text-[10px]">{Math.round(selectedOpacity * 100)}%</span>
+              <span className="font-sans tabular-nums text-[10px]">{Math.round(selectedOpacity * 100)}%</span>
             </div>
             <input
               type="range"
@@ -248,7 +248,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                         key={w}
                         type="button"
                         onClick={() => onResizeStroke(w)}
-                        className="py-1 rounded-md font-mono text-[11px] bg-[#EFE9DC] dark:bg-[#24312C] text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#1E3B2F] dark:hover:bg-[#C8B48A] hover:text-[#F5F0E6] dark:hover:text-[#141918] transition-colors"
+                        className="py-1 rounded-md font-sans tabular-nums text-[11px] font-medium bg-[#EFE9DC] dark:bg-[#24312C] text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#1E3B2F] dark:hover:bg-[#C8B48A] hover:text-[#F5F0E6] dark:hover:text-[#141918] transition-colors"
                       >
                         {w}px
                       </button>

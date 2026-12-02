@@ -481,11 +481,24 @@ export class RealtimeStrokeStabilizer {
     const prevRaw = this.rawPoints[this.rawPoints.length - 1];
     const rawDist = Math.hypot(pt.x - prevRaw.x, pt.y - prevRaw.y);
 
-    // 0% — Raw handwriting: bypass ALL filtering and decimation
+    // 0% — Ultra-low-latency raw handwriting with subtle sub-pixel micro-jitter suppression
+    // (eliminates 1px mouse/digitizer stepping jitter without perceptible lag)
     if (this.smoothness === 0) {
-      if (rawDist < 0.05) return this.renderPoints;
+      if (rawDist < 0.25) return this.renderPoints;
       this.rawPoints.push(pt);
-      this.renderPoints.push({ ...pt });
+      const dtSec = clamp((pt.t - this.lastT) / 1000, 0.004, 0.08);
+      this.lastT = pt.t;
+      const fx = this.xEuro.filter(pt.x, dtSec, 15, 0.16);
+      const fy = this.yEuro.filter(pt.y, dtSec, 15, 0.16);
+      const smoothP = this.pressureEnabled ? this.pFilter.filter(pt.p, 0.65) : 0.5;
+      this.renderPoints.push({
+        x: fx,
+        y: fy,
+        p: smoothP,
+        tx: pt.tx,
+        ty: pt.ty,
+        t: pt.t,
+      });
       return this.renderPoints;
     }
 
@@ -500,13 +513,14 @@ export class RealtimeStrokeStabilizer {
       return this.renderPoints;
     }
 
-    // 1% to 99% — Real-time adaptive One Euro + EMA stabilization
+    // 1% to 99% — Causal real-time One Euro + EMA stabilization
+    // Avoids re-resampling the entire stroke on every frame (which caused live tip wobble/jitter)
     const lastStream = this.streamPoints[this.streamPoints.length - 1];
     if (Math.hypot(pt.x - lastStream.x, pt.y - lastStream.y) < this.params.minDist) {
       return this.renderPoints;
     }
 
-    const dtSec = clamp((pt.t - this.lastT) / 1000, 0.002, 0.1);
+    const dtSec = clamp((pt.t - this.lastT) / 1000, 0.004, 0.08);
     this.lastT = pt.t;
 
     const euroX = this.xEuro.filter(pt.x, dtSec, this.params.minCutoff, this.params.beta);
@@ -526,13 +540,20 @@ export class RealtimeStrokeStabilizer {
       t: pt.t,
     });
 
-    // Live spatial fairing on stabilized streamPoints so slow pen tip never jitters with raw digitizer noise
-    if (this.streamPoints.length >= 4) {
-      this.renderPoints = applySpatialCurveFairing(this.streamPoints, this.params, true);
-    } else {
-      this.renderPoints = this.streamPoints;
+    // Incremental 3-tap micro-polish on the second-to-last point only (keeps all earlier points rock-solid)
+    const len = this.streamPoints.length;
+    if (len >= 3) {
+      const prev = this.streamPoints[len - 3];
+      const mid = this.streamPoints[len - 2];
+      const cur = this.streamPoints[len - 1];
+      this.streamPoints[len - 2] = {
+        ...mid,
+        x: 0.2 * prev.x + 0.6 * mid.x + 0.2 * cur.x,
+        y: 0.2 * prev.y + 0.6 * mid.y + 0.2 * cur.y,
+      };
     }
 
+    this.renderPoints = this.streamPoints;
     return this.renderPoints;
   }
 
@@ -560,11 +581,15 @@ export class RealtimeStrokeStabilizer {
       return { points: [], rawPoints: [] };
     }
 
-    // 0% — exact raw points untouched
+    // 0% — keep the smooth sub-pixel-filtered live curve with exact end point preserved
     if (this.smoothness === 0) {
-      const exact = this.rawPoints.map((p) => ({ ...p }));
+      const exact = this.renderPoints.map((p) => ({ ...p }));
+      if (exact.length >= 2) {
+        const endRaw = this.rawPoints[this.rawPoints.length - 1];
+        exact[exact.length - 1] = { ...exact[exact.length - 1], x: endRaw.x, y: endRaw.y };
+      }
       this.renderPoints = exact;
-      return { points: exact, rawPoints: exact.map((p) => ({ ...p })) };
+      return { points: exact, rawPoints: this.rawPoints.map((p) => ({ ...p })) };
     }
 
     const firstRaw = this.rawPoints[0];

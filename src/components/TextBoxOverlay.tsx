@@ -331,7 +331,7 @@ const EditableTextBox: React.FC<{
             onChange={(e) =>
               onChange({ fontSize: Math.max(10, Math.min(72, Number(e.target.value) || 16)) }, true)
             }
-            className="w-11 px-1 py-0.5 text-[11px] font-mono tabular-nums rounded bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
+            className="w-11 px-1 py-0.5 text-[11px] font-sans tabular-nums rounded bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
             title="Font size"
           />
 
@@ -574,7 +574,7 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
   onDuplicateTextBox,
   onDeleteTextBox,
 }) => {
-  const canReEdit = activeTool === 'lasso' || activeTool === 'select';
+  const canReEdit = !readOnly;
   const allowSelectOnClick = activeTool === 'select';
 
   return (

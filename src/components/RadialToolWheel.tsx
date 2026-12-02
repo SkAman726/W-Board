@@ -9,6 +9,7 @@ import {
   MousePointer2,
   PenTool,
   Pencil,
+  Pipette,
   Redo2,
   Scissors,
   Sparkles,
@@ -17,7 +18,6 @@ import {
   X,
 } from 'lucide-react';
 import type { CanvasToolType, PenPreset } from '../types';
-import { ColorWheel } from './ColorWheel';
 
 const WHEEL_POS_STORAGE_KEY = 'skribble_wheel_pos_v1';
 const WHEEL_SIZE = 220;
@@ -34,6 +34,98 @@ function loadWheelPos(): { right: number; top: number } {
     // ignore storage errors
   }
   return { right: 12, top: 12 };
+}
+
+// Color conversion helpers for orbital HSL & RGB arc sliders
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return { r: 245, g: 240, b: 230 };
+  return {
+    r: (n >> 16) & 255,
+    g: (n >> 8) & 255,
+    b: n & 255,
+  };
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  return (
+    '#' +
+    [r, g, b]
+      .map((c) => clamp(Math.round(c), 0, 255).toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase()
+  );
+}
+
+function rgbToHsl(r: number, g: number, b: number): { h: number; s: number; l: number } {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case rn:
+        h = (gn - bn) / d + (gn < bn ? 6 : 0);
+        break;
+      case gn:
+        h = (bn - rn) / d + 2;
+        break;
+      case bn:
+        h = (rn - gn) / d + 4;
+        break;
+    }
+    h /= 6;
+  }
+  return { h: h * 360, s: s * 100, l: l * 100 };
+}
+
+function hslToRgb(h: number, s: number, l: number): { r: number; g: number; b: number } {
+  const hn = (((h % 360) + 360) % 360) / 360;
+  const sn = clamp(s, 0, 100) / 100;
+  const ln = clamp(l, 0, 100) / 100;
+  if (sn === 0) {
+    const v = Math.round(ln * 255);
+    return { r: v, g: v, b: v };
+  }
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = ln < 0.5 ? ln * (1 + sn) : ln + sn - ln * sn;
+  const p = 2 * ln - q;
+  return {
+    r: Math.round(hue2rgb(p, q, hn + 1 / 3) * 255),
+    g: Math.round(hue2rgb(p, q, hn) * 255),
+    b: Math.round(hue2rgb(p, q, hn - 1 / 3) * 255),
+  };
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  const { r, g, b } = hslToRgb(h, s, l);
+  return rgbToHex(r, g, b);
 }
 
 // Concepts-inspired Copic-style curved swatch rings (neutrals + rich hue spokes)
@@ -114,6 +206,15 @@ function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
   };
 }
 
+function arcSegmentPath(cx: number, cy: number, r: number, startDeg: number, endDeg: number): string {
+  const p1 = polarToCartesian(cx, cy, r, startDeg);
+  const p2 = polarToCartesian(cx, cy, r, endDeg);
+  const delta = endDeg - startDeg;
+  const large = Math.abs(delta) > 180 ? 1 : 0;
+  const sweep = delta >= 0 ? 1 : 0;
+  return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${large} ${sweep} ${p2.x} ${p2.y}`;
+}
+
 function wedgePath(cx: number, cy: number, rIn: number, rOut: number, startDeg: number, endDeg: number): string {
   const p1 = polarToCartesian(cx, cy, rOut, startDeg);
   const p2 = polarToCartesian(cx, cy, rOut, endDeg);
@@ -128,6 +229,182 @@ function wedgePath(cx: number, cy: number, rIn: number, rOut: number, startDeg: 
     'Z',
   ].join(' ');
 }
+
+function shortestAngleDiff(a: number, b: number): number {
+  let diff = ((a - b + 540) % 360) - 180;
+  if (diff < -180) diff += 360;
+  return diff;
+}
+
+/**
+ * Interactive curved orbital arc slider (Concepts-style) rendered inside the 580x560 SVG fan.
+ * Maps pointer position to a smooth [0..1] parameter along the arc between startAngle (t=0) and endAngle (t=1).
+ */
+const OrbitalArcSlider: React.FC<{
+  svgRef: React.RefObject<SVGSVGElement | null>;
+  cx: number;
+  cy: number;
+  radius: number;
+  /** Compass angle where t = 0 */
+  startAngle: number;
+  /** Compass angle where t = 1 */
+  endAngle: number;
+  /** Normalized value in [0..1] */
+  valueT: number;
+  segments: number;
+  colorAtT: (t: number) => string;
+  thumbColor: string;
+  badgeText: string;
+  badgeRadiusOffset?: number;
+  onChangeT: (nextT: number) => void;
+}> = ({
+  svgRef,
+  cx,
+  cy,
+  radius,
+  startAngle,
+  endAngle,
+  valueT,
+  segments,
+  colorAtT,
+  thumbColor,
+  badgeText,
+  badgeRadiusOffset = 38,
+  onChangeT,
+}) => {
+  const draggingRef = useRef(false);
+
+  const computeTFromPointer = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const mx = ((clientX - rect.left) / rect.width) * 580;
+    const my = ((clientY - rect.top) / rect.height) * 560;
+    const angle = ((Math.atan2(my - cy, mx - cx) * 180) / Math.PI + 90 + 360) % 360;
+
+    const span = endAngle - startAngle;
+    const midAngle = startAngle + span * 0.5;
+    // Project pointer angle relative to arc midpoint so wrap-around near 0/360 is continuous
+    const relFromMid = shortestAngleDiff(angle, midAngle);
+    const halfSpan = Math.abs(span) * 0.5;
+    const signedDir = span >= 0 ? 1 : -1;
+    const rawT = 0.5 + (relFromMid * signedDir) / Math.max(1, halfSpan * 2);
+    onChangeT(clamp(rawT, 0, 1));
+  };
+
+  const clampedT = clamp(valueT, 0, 1);
+  const thumbAngle = startAngle + (endAngle - startAngle) * clampedT;
+  const thumbPt = polarToCartesian(cx, cy, radius, thumbAngle);
+  const badgePt = polarToCartesian(cx, cy, radius + badgeRadiusOffset, thumbAngle);
+
+  const segItems: Array<{ d: string; stroke: string; key: number }> = [];
+  for (let i = 0; i < segments; i++) {
+    const t0 = i / segments;
+    const t1 = (i + 1) / segments;
+    const a0 = startAngle + (endAngle - startAngle) * t0;
+    const a1 = startAngle + (endAngle - startAngle) * t1;
+    // Slight angular overlap prevents hairline gaps between segments
+    const pad = i < segments - 1 ? (endAngle - startAngle) * (0.18 / segments) : 0;
+    segItems.push({
+      key: i,
+      d: arcSegmentPath(cx, cy, radius, a0, a1 + pad),
+      stroke: colorAtT((t0 + t1) * 0.5),
+    });
+  }
+
+  return (
+    <g className="pointer-events-auto">
+      {/* Subtle dark halo behind gradient track for contrast on both light and dark canvases */}
+      <path
+        d={arcSegmentPath(cx, cy, radius, startAngle, endAngle)}
+        fill="none"
+        stroke="rgba(16, 22, 20, 0.72)"
+        strokeWidth={12}
+        strokeLinecap="round"
+      />
+
+      {/* Smooth multi-segment color gradient track */}
+      {segItems.map((seg) => (
+        <path
+          key={seg.key}
+          d={seg.d}
+          fill="none"
+          stroke={seg.stroke}
+          strokeWidth={7.5}
+          strokeLinecap={seg.key === 0 || seg.key === segments - 1 ? 'round' : 'butt'}
+        />
+      ))}
+
+      {/* Wide transparent pointer capture hit arc */}
+      <path
+        d={arcSegmentPath(cx, cy, radius, startAngle, endAngle)}
+        fill="none"
+        stroke="transparent"
+        strokeWidth={30}
+        strokeLinecap="round"
+        className="cursor-pointer"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          draggingRef.current = true;
+          computeTFromPointer(e.clientX, e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (!draggingRef.current) return;
+          e.stopPropagation();
+          computeTFromPointer(e.clientX, e.clientY);
+        }}
+        onPointerUp={(e) => {
+          if (!draggingRef.current) return;
+          e.stopPropagation();
+          draggingRef.current = false;
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+        }}
+      />
+
+      {/* Draggable circular color thumb */}
+      <circle
+        cx={thumbPt.x}
+        cy={thumbPt.y}
+        r={8.5}
+        fill={thumbColor}
+        stroke="#FCFBF8"
+        strokeWidth={2.2}
+        className="pointer-events-none"
+        style={{ filter: 'drop-shadow(0 2px 5px rgba(0,0,0,0.45))' }}
+      />
+
+      {/* Floating readout badge in Nunito Sans */}
+      <g className="pointer-events-none">
+        <rect
+          x={badgePt.x - 22}
+          y={badgePt.y - 12}
+          width={44}
+          height={24}
+          rx={6}
+          fill="rgba(25, 33, 31, 0.88)"
+          stroke="rgba(200, 180, 138, 0.34)"
+          strokeWidth={1}
+        />
+        <text
+          x={badgePt.x}
+          y={badgePt.y + 0.5}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize="11"
+          fontWeight="600"
+          fill="#F5F0E6"
+          className="font-sans tabular-nums"
+        >
+          {badgeText}
+        </text>
+      </g>
+    </g>
+  );
+};
 
 function toolIconFor(tool: CanvasToolType) {
   switch (tool) {
@@ -195,10 +472,10 @@ const EditablePxValue: React.FC<{
             if (e.key === 'Enter') commit();
             if (e.key === 'Escape') setEditing(false);
           }}
-          className="w-14 px-1.5 py-0.5 text-right rounded bg-[#EFE9DC] dark:bg-[#141A18] border border-[#7F8C6A] dark:border-[#C8B48A] font-mono tabular-nums text-[11px] font-semibold text-[#1A2420] dark:text-[#F5F0E6] outline-none"
+          className="w-14 px-1.5 py-0.5 text-right rounded bg-[#EFE9DC] dark:bg-[#141A18] border border-[#7F8C6A] dark:border-[#C8B48A] font-sans tabular-nums text-[11px] font-semibold text-[#1A2420] dark:text-[#F5F0E6] outline-none"
           aria-label="Enter exact pixel width"
         />
-        <span className="font-mono text-[10px] text-[#6B7870] dark:text-[#8E9B93]">px</span>
+        <span className="font-sans text-[10px] text-[#6B7870] dark:text-[#8E9B93]">px</span>
       </span>
     );
   }
@@ -211,7 +488,7 @@ const EditablePxValue: React.FC<{
         setEditing(true);
       }}
       title="Click to type exact px width"
-      className="px-1.5 py-0.5 -mr-1 rounded font-mono tabular-nums font-semibold text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#C8B48A]/20 hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] border border-transparent hover:border-[#C8B48A]/40 transition-colors cursor-text"
+      className="px-1.5 py-0.5 -mr-1 rounded font-sans tabular-nums font-semibold text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#C8B48A]/20 hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] border border-transparent hover:border-[#C8B48A]/40 transition-colors cursor-text"
     >
       {decimals > 0 ? value.toFixed(decimals) : Math.round(value)} px
     </button>
@@ -279,7 +556,6 @@ const WidthStrokePreview: React.FC<{
 
 export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   activeTool,
-  activePresetId,
   penPresets,
   color,
   size,
@@ -291,27 +567,79 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   preferredEraserTool,
   canUndo,
   canRedo,
-  recentColors,
-  favoriteColors,
-  customColors,
   onSelectTool,
-  onSelectPreset,
   onChangeColor,
   onChangeSize,
   onChangeOpacity,
   onChangeSmoothness,
-  onOpenDrawingSettings,
   onChangePencilTextured,
   onChangeEraserSize,
-  onToggleFavoriteColor,
-  onAddCustomColor,
-  onSavePreset,
   onUndo,
   onRedo,
 }) => {
   const [colorFanOpen, setColorFanOpen] = useState(false);
   const [colorMode, setColorMode] = useState<'copic' | 'hsl' | 'rgb'>('copic');
   const [activePopover, setActivePopover] = useState<null | 'width' | 'smoothness' | 'opacity' | 'all'>(null);
+
+  // Preserve Hue smoothly even when S=0% or L=0%/100% while dragging orbital HSL sliders
+  const [hslState, setHslState] = useState(() => {
+    const { r, g, b } = hexToRgb(color);
+    return rgbToHsl(r, g, b);
+  });
+  const lastEmittedHexRef = useRef<string>(color.toUpperCase());
+  const colorFanSvgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    const upper = color.toUpperCase();
+    if (upper === lastEmittedHexRef.current) return;
+    lastEmittedHexRef.current = upper;
+    const { r, g, b } = hexToRgb(color);
+    const next = rgbToHsl(r, g, b);
+    setHslState((prev) => ({
+      h: next.s < 1 ? prev.h : next.h,
+      s: next.s,
+      l: next.l,
+    }));
+  }, [color]);
+
+  const rgbState = hexToRgb(color);
+
+  const emitHslChange = (next: { h: number; s: number; l: number }) => {
+    setHslState(next);
+    const hex = hslToHex(next.h, next.s, next.l);
+    lastEmittedHexRef.current = hex;
+    onChangeColor(hex);
+  };
+
+  const emitRgbChange = (next: { r: number; g: number; b: number }) => {
+    const hex = rgbToHex(next.r, next.g, next.b);
+    lastEmittedHexRef.current = hex;
+    const hslNext = rgbToHsl(next.r, next.g, next.b);
+    setHslState((prev) => ({
+      h: hslNext.s < 1 ? prev.h : hslNext.h,
+      s: hslNext.s,
+      l: hslNext.l,
+    }));
+    onChangeColor(hex);
+  };
+
+  const handleEyeDropper = async () => {
+    const win = window as Window & {
+      EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> };
+    };
+    if (!win.EyeDropper) return;
+    try {
+      const dropper = new win.EyeDropper();
+      const res = await dropper.open();
+      if (res?.sRGBHex) {
+        onChangeColor(res.sRGBHex.toUpperCase());
+      }
+    } catch {
+      // user cancelled eyedropper
+    }
+  };
+
+  const supportsEyeDropper = typeof window !== 'undefined' && 'EyeDropper' in window;
 
   // Press-and-hold drag state for repositioning the radial wheel anywhere on canvas
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -388,7 +716,6 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
       const dy = me.clientY - d.startClientY;
 
       if (!d.dragging) {
-        // Cancel hold if user drags away quickly before hold completes
         if (Math.hypot(dx, dy) > 10 && d.holdTimer !== null) {
           clearTimeout(d.holdTimer);
           d.holdTimer = null;
@@ -432,7 +759,6 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   const formatSlotWidth = (val: number) =>
     Number.isInteger(val) ? String(val) : val.toFixed(1);
 
-  // Build 8 radial tool slots around the Concepts-style wheel (from -144° around to +144°, leaving right side for Undo/Redo!)
   const slots: WheelSlot[] = [
     {
       id: 'slot-pen',
@@ -487,15 +813,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
     },
   ];
 
-  // Balanced wheel geometry (220px diameter — crisp spacing so every label & icon breathes cleanly)
+  // Wheel geometry (220px diameter)
   const W = WHEEL_SIZE;
   const cx = W / 2;
   const cy = W / 2;
   const rOut = 106;
   const rIn = 62;
 
-  // Detect whether the radial wheel sits on the left half or right half of the workspace.
-  // When on the left side, mirror the color palette fan, animation, card, and popovers downward to the RIGHT!
+  // Detect left vs right side to mirror color arcs & popovers cleanly
   const parentEl = rootRef.current?.offsetParent as HTMLElement | null;
   const workspaceW = parentEl?.clientWidth || parentSize.width;
   const workspaceH = parentEl?.clientHeight || parentSize.height;
@@ -505,15 +830,25 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
 
   const fanCx = isOnLeftSide ? cx : 580 - cx;
   const fanCy = cy;
-  const fanBackingStart = isOnLeftSide ? 82 : 175;
-  const fanBackingEnd = isOnLeftSide ? 185 : 278;
-  const fanBaseStart = isOnLeftSide ? 85 : 178;
+  const fanBackingStart = isOnLeftSide ? 81 : 179;
+  const fanBackingEnd = isOnLeftSide ? 181 : 279;
+  const fanBaseStart = isOnLeftSide ? 85.5 : 183;
   const fanInitRotate = isOnLeftSide ? -24 : 24;
 
-  // 8 slots arranged clockwise from 140° (bottom-right-ish) around left & top to 50° (top-right):
-  // Leaving 52°..138° on the right rim for Undo (52°..94°) and Redo (96°..138°)!
+  // Mirror any compass angle across the vertical axis when wheel is on left side
+  const mirrorAngle = (deg: number) => (isOnLeftSide ? 360 - deg : deg);
+
+  // Inner orbital mode buttons positioned along r = 168 (clear of tool wheel & arcs, shifted neatly left)
+  const modeButtonRadius = 168;
+  const modeButtons: Array<{ id: 'copic' | 'hsl' | 'rgb'; label: string; angle: number }> = [
+    { id: 'copic', label: 'COPIC', angle: mirrorAngle(256) },
+    { id: 'hsl', label: 'HSL', angle: mirrorAngle(232) },
+    { id: 'rgb', label: 'RGB', angle: mirrorAngle(208) },
+  ];
+  const eyedropperPt = polarToCartesian(fanCx, fanCy, modeButtonRadius, mirrorAngle(186));
+
   const slotAngles: Array<[number, number]> = [
-    [12, 48],     // Top-right: Pen (active hero position just like Image 1!)
+    [12, 48],     // Top-right: Pen
     [334, 370],   // Top: Pencil
     [296, 332],   // Top-left: Fountain
     [258, 294],   // Left-upper: Brush
@@ -523,7 +858,6 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
     [108, 142],   // Bottom-right: Text (Aa)
   ];
 
-  // Wait: let's place Undo at [50, 78] and Redo at [80, 106] right on the right edge like Image 1 & 2!
   const undoArc: [number, number] = [50, 77];
   const redoArc: [number, number] = [79, 106];
 
@@ -536,7 +870,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
       style={{ top: wheelPos.top, right: wheelPos.right }}
       className="absolute z-30 select-none"
     >
-      {/* EXPANDING CONCEPTS-STYLE RADIAL COLOR WHEEL (with smooth bloom animation!) */}
+      {/* EXPANDING CONCEPTS-STYLE RADIAL COLOR WHEEL (COPIC + Curved HSL + Curved RGB) */}
       <AnimatePresence>
         {colorFanOpen && (
           <motion.div
@@ -559,168 +893,288 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
             className={`absolute top-0 ${isOnLeftSide ? 'left-0' : 'right-0'} z-30 pointer-events-none`}
             style={{ width: 580, height: 560 }}
           >
-            {colorMode === 'copic' ? (
-              <motion.svg
-                key={isOnLeftSide ? 'copic-arc-right' : 'copic-arc-left'}
-                viewBox="0 0 580 560"
-                initial={{ opacity: 0, scale: 0.36, rotate: fanInitRotate }}
-                animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                exit={{ opacity: 0, scale: 0.36, rotate: fanInitRotate }}
-                transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.75 }}
-                style={{ transformOrigin: `${fanCx}px ${fanCy}px` }}
-                className="w-full h-full pointer-events-none drop-shadow-2xl"
-              >
-                {/* Subtle translucent backing arc centered on the wheel hub */}
-                <path
-                  d={wedgePath(fanCx, fanCy, rOut + 6, 444, fanBackingStart, fanBackingEnd)}
-                  fill="rgba(20, 26, 24, 0.90)"
-                  stroke="rgba(200, 180, 138, 0.16)"
-                  strokeWidth={1}
-                  className="pointer-events-auto"
-                />
+            <motion.svg
+              ref={colorFanSvgRef}
+              key={`${colorMode}-${isOnLeftSide ? 'right' : 'left'}`}
+              viewBox="0 0 580 560"
+              initial={{ opacity: 0, scale: 0.55, rotate: fanInitRotate * 0.6 }}
+              animate={{ opacity: 1, scale: 1, rotate: 0 }}
+              exit={{ opacity: 0, scale: 0.55, rotate: fanInitRotate * 0.6 }}
+              transition={{ type: 'spring', stiffness: 430, damping: 30, mass: 0.72 }}
+              style={{ transformOrigin: `${fanCx}px ${fanCy}px` }}
+              className="w-full h-full pointer-events-none drop-shadow-2xl"
+            >
+              {colorMode === 'copic' && (
+                <>
+                  {/* Translucent orbital backing arc */}
+                  <path
+                    d={wedgePath(fanCx, fanCy, rOut + 6, 438, fanBackingStart, fanBackingEnd)}
+                    fill="rgba(20, 26, 24, 0.90)"
+                    stroke="rgba(200, 180, 138, 0.16)"
+                    strokeWidth={1}
+                    className="pointer-events-auto"
+                  />
 
-                {/* Inner Neutrals Ring (N4..N0, White, C8..C0, Black) */}
-                {COPIC_NEUTRALS.map((sw, idx) => {
-                  const startA = fanBaseStart + idx * 8.1;
-                  const endA = startA + 7.4;
-                  const midA = (startA + endA) / 2;
-                  const labelPt = polarToCartesian(fanCx, fanCy, 248, midA);
-                  const selected = color.toUpperCase() === sw.hex.toUpperCase();
-                  return (
-                    <g
-                      key={sw.code}
-                      className="cursor-pointer pointer-events-auto"
-                      onClick={() => onChangeColor(sw.hex)}
-                    >
-                      <path
-                        d={wedgePath(fanCx, fanCy, 228, 268, startA, endA)}
-                        fill={sw.hex}
-                        stroke={selected ? '#C8B48A' : 'rgba(15,23,20,0.45)'}
-                        strokeWidth={selected ? 2.5 : 0.8}
-                      />
-                      <text
-                        x={labelPt.x}
-                        y={labelPt.y}
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fontSize="8"
-                        fontWeight="600"
-                        fill={['W', 'N0', 'N1', 'N2', 'C0', 'C2'].includes(sw.code) ? '#0F172A' : '#F8FAFC'}
-                        className="pointer-events-none font-mono"
-                      >
-                        {sw.code}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Outer Concentric Hue Spokes (4 concentric shade bands × 10 hue families) */}
-                {COPIC_HUE_SPOKES.map((spoke, sIdx) => {
-                  const startA = fanBaseStart + sIdx * 9.8;
-                  const endA = startA + 9.0;
-                  const midA = (startA + endA) / 2;
-                  return spoke.shades.map((sh, bandIdx) => {
-                    const rInner = 280 + bandIdx * 38;
-                    const rOuter = rInner + 35;
-                    const labelPt = polarToCartesian(fanCx, fanCy, (rInner + rOuter) / 2, midA);
-                    const selected = color.toUpperCase() === sh.hex.toUpperCase();
+                  {/* Inner Neutrals Ring */}
+                  {COPIC_NEUTRALS.map((sw, idx) => {
+                    const startA = fanBaseStart + idx * 7.65;
+                    const endA = startA + 7.0;
+                    const midA = (startA + endA) / 2;
+                    const labelPt = polarToCartesian(fanCx, fanCy, 245, midA);
+                    const selected = color.toUpperCase() === sw.hex.toUpperCase();
                     return (
                       <g
-                        key={sh.code}
+                        key={sw.code}
                         className="cursor-pointer pointer-events-auto"
-                        onClick={() => onChangeColor(sh.hex)}
+                        onClick={() => onChangeColor(sw.hex)}
                       >
                         <path
-                          d={wedgePath(fanCx, fanCy, rInner, rOuter, startA, endA)}
-                          fill={sh.hex}
-                          stroke={selected ? '#FFFFFF' : 'rgba(15,23,42,0.35)'}
-                          strokeWidth={selected ? 2.5 : 0.7}
+                          d={wedgePath(fanCx, fanCy, 226, 264, startA, endA)}
+                          fill={sw.hex}
+                          stroke={selected ? '#C8B48A' : 'rgba(15,23,20,0.45)'}
+                          strokeWidth={selected ? 2.5 : 0.8}
                         />
                         <text
                           x={labelPt.x}
                           y={labelPt.y}
                           textAnchor="middle"
                           dominantBaseline="central"
-                          fontSize="7.5"
+                          fontSize="8"
                           fontWeight="600"
-                          fill={bandIdx >= 2 ? '#0F172A' : '#FFFFFF'}
-                          className="pointer-events-none font-mono"
+                          fill={['W', 'N0', 'N1', 'N2', 'C0', 'C2'].includes(sw.code) ? '#0F172A' : '#F8FAFC'}
+                          className="pointer-events-none font-sans tabular-nums"
                         >
-                          {sh.code}
+                          {sw.code}
                         </text>
                       </g>
                     );
-                  });
-                })}
-              </motion.svg>
-            ) : (
-              /* HSL / RGB Compact Floating Picker Card nestled right next to the wheel */
-              <motion.div
-                key="hsl-rgb-card"
-                initial={{ opacity: 0, scale: 0.9, x: isOnLeftSide ? -18 : 18 }}
-                animate={{ opacity: 1, scale: 1, x: 0 }}
-                exit={{ opacity: 0, scale: 0.9, x: isOnLeftSide ? -18 : 18 }}
-                transition={{ type: 'spring', stiffness: 440, damping: 30 }}
-                className={`pointer-events-auto absolute top-2 ${isOnLeftSide ? 'left-[204px]' : 'right-[204px]'} w-72 bg-[#FCFBF8]/95 dark:bg-[#1C2522]/95 backdrop-blur-md border border-[#DFD7C5] dark:border-[#2E3C37] rounded-2xl shadow-2xl p-4`}
-              >
-                <div className="flex items-center justify-between mb-3">
-                  <span className="font-display text-xs font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
-                    {colorMode === 'hsl' ? 'HSL Color Wheel' : 'RGB & Swatches'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setColorFanOpen(false)}
-                    className="p-1 rounded text-[#6B7870] dark:text-[#8E9B93] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <ColorWheel
-                  color={color}
-                  onChange={onChangeColor}
-                  recentColors={recentColors}
-                  favoriteColors={favoriteColors}
-                  customColors={customColors}
-                  onToggleFavorite={onToggleFavoriteColor}
-                  onAddCustomColor={onAddCustomColor}
-                />
-              </motion.div>
-            )}
+                  })}
 
-            {/* COPIC / HSL / RGB mode selector floating inside the arc gap */}
-            <motion.div
-              initial={{ opacity: 0, scale: 0.85, x: isOnLeftSide ? -12 : 12 }}
-              animate={{ opacity: 1, scale: 1, x: 0 }}
-              exit={{ opacity: 0, scale: 0.85, x: isOnLeftSide ? -12 : 12 }}
-              transition={{ duration: 0.18, delay: 0.04 }}
-              className={`pointer-events-auto absolute top-[128px] ${isOnLeftSide ? 'left-[204px] items-start' : 'right-[204px] items-end'} flex flex-col gap-1.5`}
-            >
-              {(['copic', 'hsl', 'rgb'] as const).map((m) => (
-                <button
-                  key={m}
+                  {/* Outer Concentric Hue Spokes */}
+                  {COPIC_HUE_SPOKES.map((spoke, sIdx) => {
+                    const startA = fanBaseStart + sIdx * 9.15;
+                    const endA = startA + 8.4;
+                    const midA = (startA + endA) / 2;
+                    return spoke.shades.map((sh, bandIdx) => {
+                      const rInner = 276 + bandIdx * 37;
+                      const rOuter = rInner + 34;
+                      const labelPt = polarToCartesian(fanCx, fanCy, (rInner + rOuter) / 2, midA);
+                      const selected = color.toUpperCase() === sh.hex.toUpperCase();
+                      return (
+                        <g
+                          key={sh.code}
+                          className="cursor-pointer pointer-events-auto"
+                          onClick={() => onChangeColor(sh.hex)}
+                        >
+                          <path
+                            d={wedgePath(fanCx, fanCy, rInner, rOuter, startA, endA)}
+                            fill={sh.hex}
+                            stroke={selected ? '#FFFFFF' : 'rgba(15,23,42,0.35)'}
+                            strokeWidth={selected ? 2.5 : 0.7}
+                          />
+                          <text
+                            x={labelPt.x}
+                            y={labelPt.y}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize="7.5"
+                            fontWeight="600"
+                            fill={bandIdx >= 2 ? '#0F172A' : '#FFFFFF'}
+                            className="pointer-events-none font-sans tabular-nums"
+                          >
+                            {sh.code}
+                          </text>
+                        </g>
+                      );
+                    });
+                  })}
+                </>
+              )}
+
+              {colorMode === 'hsl' && (
+                <>
+                  {/* Soft orbital scrim enclosing all curved HSL arcs and value badges */}
+                  <path
+                    d={wedgePath(fanCx, fanCy, rOut + 10, 396, fanBackingStart - 3, fanBackingEnd + 2)}
+                    fill="rgba(20, 26, 24, 0.62)"
+                    stroke="rgba(200, 180, 138, 0.14)"
+                    strokeWidth={1}
+                    className="pointer-events-auto"
+                  />
+
+                  {/* Inner Rainbow Hue Arc (0° -> 360°) */}
+                  <OrbitalArcSlider
+                    svgRef={colorFanSvgRef}
+                    cx={fanCx}
+                    cy={fanCy}
+                    radius={240}
+                    startAngle={mirrorAngle(272)}
+                    endAngle={mirrorAngle(182)}
+                    valueT={hslState.h / 360}
+                    segments={48}
+                    colorAtT={(t) => `hsl(${Math.round(t * 360)}, 100%, 50%)`}
+                    thumbColor={`hsl(${Math.round(hslState.h)}, 100%, 50%)`}
+                    badgeText={`${Math.round(hslState.h)}°`}
+                    badgeRadiusOffset={34}
+                    onChangeT={(t) => emitHslChange({ ...hslState, h: t * 360 })}
+                  />
+
+                  {/* Outer Upper Saturation Arc (0% gray bottom -> 100% vivid top) */}
+                  <OrbitalArcSlider
+                    svgRef={colorFanSvgRef}
+                    cx={fanCx}
+                    cy={fanCy}
+                    radius={310}
+                    startAngle={mirrorAngle(232)}
+                    endAngle={mirrorAngle(272)}
+                    valueT={hslState.s / 100}
+                    segments={20}
+                    colorAtT={(t) => `hsl(${Math.round(hslState.h)}, ${Math.round(t * 100)}%, 48%)`}
+                    thumbColor={`hsl(${Math.round(hslState.h)}, ${Math.round(hslState.s)}%, 48%)`}
+                    badgeText={`${Math.round(hslState.s)}%`}
+                    badgeRadiusOffset={38}
+                    onChangeT={(t) => emitHslChange({ ...hslState, s: t * 100 })}
+                  />
+
+                  {/* Outer Lower Lightness Arc (0% black bottom -> 100% white top) */}
+                  <OrbitalArcSlider
+                    svgRef={colorFanSvgRef}
+                    cx={fanCx}
+                    cy={fanCy}
+                    radius={310}
+                    startAngle={mirrorAngle(182)}
+                    endAngle={mirrorAngle(222)}
+                    valueT={hslState.l / 100}
+                    segments={24}
+                    colorAtT={(t) =>
+                      `hsl(${Math.round(hslState.h)}, ${Math.round(Math.max(hslState.s, 15))}%, ${Math.round(t * 100)}%)`
+                    }
+                    thumbColor={color}
+                    badgeText={`${Math.round(hslState.l)}%`}
+                    badgeRadiusOffset={38}
+                    onChangeT={(t) => emitHslChange({ ...hslState, l: t * 100 })}
+                  />
+                </>
+              )}
+
+              {colorMode === 'rgb' && (
+                <>
+                  {/* Soft orbital scrim enclosing all RGB arcs and value badges */}
+                  <path
+                    d={wedgePath(fanCx, fanCy, rOut + 10, 364, fanBackingStart - 3, fanBackingEnd + 2)}
+                    fill="rgba(20, 26, 24, 0.62)"
+                    stroke="rgba(200, 180, 138, 0.14)"
+                    strokeWidth={1}
+                    className="pointer-events-auto"
+                  />
+
+                  {/* Blue Channel Arc (0 black -> 255 pure blue) */}
+                  <OrbitalArcSlider
+                    svgRef={colorFanSvgRef}
+                    cx={fanCx}
+                    cy={fanCy}
+                    radius={268}
+                    startAngle={mirrorAngle(248)}
+                    endAngle={mirrorAngle(272)}
+                    valueT={rgbState.b / 255}
+                    segments={18}
+                    colorAtT={(t) => `rgb(0, 0, ${Math.round(t * 255)})`}
+                    thumbColor={`rgb(0, 0, ${Math.max(40, rgbState.b)})`}
+                    badgeText={`${rgbState.b}`}
+                    badgeRadiusOffset={38}
+                    onChangeT={(t) => emitRgbChange({ ...rgbState, b: Math.round(t * 255) })}
+                  />
+
+                  {/* Green Channel Arc (0 black -> 255 pure green) */}
+                  <OrbitalArcSlider
+                    svgRef={colorFanSvgRef}
+                    cx={fanCx}
+                    cy={fanCy}
+                    radius={268}
+                    startAngle={mirrorAngle(215)}
+                    endAngle={mirrorAngle(239)}
+                    valueT={rgbState.g / 255}
+                    segments={18}
+                    colorAtT={(t) => `rgb(0, ${Math.round(t * 255)}, 0)`}
+                    thumbColor={`rgb(0, ${Math.max(40, rgbState.g)}, 0)`}
+                    badgeText={`${rgbState.g}`}
+                    badgeRadiusOffset={38}
+                    onChangeT={(t) => emitRgbChange({ ...rgbState, g: Math.round(t * 255) })}
+                  />
+
+                  {/* Red Channel Arc (0 black -> 255 pure red) */}
+                  <OrbitalArcSlider
+                    svgRef={colorFanSvgRef}
+                    cx={fanCx}
+                    cy={fanCy}
+                    radius={268}
+                    startAngle={mirrorAngle(182)}
+                    endAngle={mirrorAngle(206)}
+                    valueT={rgbState.r / 255}
+                    segments={18}
+                    colorAtT={(t) => `rgb(${Math.round(t * 255)}, 0, 0)`}
+                    thumbColor={`rgb(${Math.max(40, rgbState.r)}, 0, 0)`}
+                    badgeText={`${rgbState.r}`}
+                    badgeRadiusOffset={38}
+                    onChangeT={(t) => emitRgbChange({ ...rgbState, r: Math.round(t * 255) })}
+                  />
+                </>
+              )}
+            </motion.svg>
+
+            {/* COPIC / HSL / RGB mode selector orbiting clearly inside the gap (NEVER behind the tool wheel!) */}
+            {modeButtons.map((btn) => {
+              const pt = polarToCartesian(fanCx, fanCy, modeButtonRadius, btn.angle);
+              const active = colorMode === btn.id;
+              return (
+                <motion.button
+                  key={btn.id}
                   type="button"
-                  onClick={() => setColorMode(m)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide transition-colors ${
-                    colorMode === m
-                      ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] shadow'
-                      : 'text-[#4B5850] dark:text-[#B5BFB8] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] bg-[#FCFBF8]/85 dark:bg-[#19211F]/90 border border-[#DFD7C5]/70 dark:border-[#2E3C37]/70'
+                  initial={{ opacity: 0, scale: 0.78 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.78 }}
+                  transition={{ duration: 0.16, delay: 0.03 }}
+                  style={{ left: pt.x, top: pt.y }}
+                  onClick={() => setColorMode(btn.id)}
+                  className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md text-[11px] font-sans font-semibold uppercase tracking-wide whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-[#C8B48A] text-[#141918] shadow-md'
+                      : 'text-[#E8E2D5] hover:text-[#FFFFFF] bg-[#19211F]/88 border border-[#32413B]/80'
                   }`}
                 >
-                  {m}
-                </button>
-              ))}
-            </motion.div>
+                  {btn.label}
+                </motion.button>
+              );
+            })}
+
+            {/* Subtle Eyedropper button along the inner arc when supported */}
+            {supportsEyeDropper && (
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, scale: 0.78 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.78 }}
+                transition={{ duration: 0.16, delay: 0.05 }}
+                style={{ left: eyedropperPt.x, top: eyedropperPt.y }}
+                onClick={() => void handleEyeDropper()}
+                title="Pick color from screen"
+                aria-label="Pick color from screen"
+                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 p-1.5 rounded-md bg-[#19211F]/88 border border-[#32413B]/80 text-[#E8E2D5] hover:text-[#C8B48A] transition-colors"
+              >
+                <Pipette className="w-3.5 h-3.5" />
+              </motion.button>
+            )}
           </div>
         )}
       </AnimatePresence>
 
-      {/* FOCUSED SINGLE-SLIDER POPOVERS (Width / Pressure / Opacity) OR FULL SETTINGS */}
+      {/* FOCUSED SINGLE-SLIDER POPOVERS (Width / Smoothness / Opacity) OR FULL SETTINGS */}
       {activePopover && (
         <>
           <div className="fixed inset-0 z-40" onMouseDown={() => setActivePopover(null)} />
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className={`absolute ${openPopoverAbove ? 'bottom-[232px]' : 'top-[232px]'} ${isOnLeftSide ? 'left-0' : 'right-0'} z-50 w-60 bg-[#FCFBF8]/95 dark:bg-[#1C2522]/95 backdrop-blur-md border border-[#DFD7C5] dark:border-[#2E3C37] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs`}
+            className={`absolute ${openPopoverAbove ? 'bottom-[232px]' : 'top-[232px]'} ${isOnLeftSide ? 'left-0' : 'right-0'} z-50 w-60 bg-[#FCFBF8]/95 dark:bg-[#1C2522]/95 backdrop-blur-md border border-[#DFD7C5] dark:border-[#2E3C37] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs font-sans`}
           >
             {activePopover === 'width' ? (
               <div className="space-y-2.5">
@@ -782,7 +1236,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                     Smoothness
                   </span>
-                  <span className="font-mono tabular-nums font-semibold text-[#1E3B2F] dark:text-[#C8B48A]">
+                  <span className="font-sans tabular-nums font-semibold text-[#1E3B2F] dark:text-[#C8B48A]">
                     {smoothness}%
                   </span>
                 </div>
@@ -809,7 +1263,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         key={v}
                         type="button"
                         onClick={() => onChangeSmoothness(v)}
-                        className={`px-1.5 py-0.5 rounded font-mono transition-colors ${
+                        className={`px-1.5 py-0.5 rounded font-sans tabular-nums font-medium transition-colors ${
                           smoothness === v
                             ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
                             : 'bg-[#EFE9DC] dark:bg-[#24312C] text-[#4B5850] dark:text-[#B5BFB8] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
@@ -827,7 +1281,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                     Opacity
                   </span>
-                  <span className="font-mono tabular-nums font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
+                  <span className="font-sans tabular-nums font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                     {Math.round(opacity * 100)}%
                   </span>
                 </div>
@@ -857,149 +1311,146 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                 </div>
 
                 {isEraserActive ? (
-              <>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18]">
-                  <button
-                    type="button"
-                    onClick={() => onSelectTool('stroke-eraser')}
-                    className={`py-1 rounded transition-colors ${
-                      activeTool === 'stroke-eraser'
-                        ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                        : 'text-[#4B5850] dark:text-[#B5BFB8]'
-                    }`}
-                  >
-                    Whole Stroke
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSelectTool('partial-eraser')}
-                    className={`py-1 rounded transition-colors ${
-                      activeTool === 'partial-eraser'
-                        ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                        : 'text-[#4B5850] dark:text-[#B5BFB8]'
-                    }`}
-                  >
-                    Partial Ink
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
-                    <span>Eraser Size</span>
-                    <EditablePxValue
-                      value={eraserSize}
-                      min={4}
-                      max={100}
-                      decimals={0}
-                      onCommit={onChangeEraserSize}
-                    />
-                  </div>
-                  <WidthStrokePreview
-                    isEraser
-                    eraserMode={activeTool}
-                    size={size}
-                    eraserSize={eraserSize}
-                    color={color}
-                    opacity={opacity}
-                    activeTool={activeTool}
-                  />
-                  <input
-                    type="range"
-                    min={6}
-                    max={64}
-                    value={Math.min(64, Math.max(6, eraserSize))}
-                    onChange={(e) => onChangeEraserSize(Number(e.target.value))}
-                    className="w-full accent-[#7F8C6A]"
-                  />
-                </div>
-              </>
-            ) : (
-              <>
-                {/* Size with live preview & click-to-type exact px */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
-                    <span>Width</span>
-                    <EditablePxValue
-                      value={size}
-                      min={0.5}
-                      max={activeTool === 'highlighter' ? 64 : 48}
-                      decimals={1}
-                      onCommit={onChangeSize}
-                    />
-                  </div>
-                  <WidthStrokePreview
-                    isEraser={false}
-                    eraserMode={activeTool}
-                    size={size}
-                    eraserSize={eraserSize}
-                    color={color}
-                    opacity={opacity}
-                    activeTool={activeTool}
-                  />
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={activeTool === 'highlighter' ? 48 : 32}
-                    step={0.5}
-                    value={Math.min(activeTool === 'highlighter' ? 48 : 32, Math.max(0.5, size))}
-                    onChange={(e) => onChangeSize(Number(e.target.value))}
-                    className="w-full accent-[#7F8C6A]"
-                  />
-                </div>
+                  <>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18]">
+                      <button
+                        type="button"
+                        onClick={() => onSelectTool('stroke-eraser')}
+                        className={`py-1 rounded font-medium transition-colors ${
+                          activeTool === 'stroke-eraser'
+                            ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                            : 'text-[#4B5850] dark:text-[#B5BFB8]'
+                        }`}
+                      >
+                        Whole Stroke
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectTool('partial-eraser')}
+                        className={`py-1 rounded font-medium transition-colors ${
+                          activeTool === 'partial-eraser'
+                            ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                            : 'text-[#4B5850] dark:text-[#B5BFB8]'
+                        }`}
+                      >
+                        Partial Ink
+                      </button>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
+                        <span>Eraser Size</span>
+                        <EditablePxValue
+                          value={eraserSize}
+                          min={4}
+                          max={100}
+                          decimals={0}
+                          onCommit={onChangeEraserSize}
+                        />
+                      </div>
+                      <WidthStrokePreview
+                        isEraser
+                        eraserMode={activeTool}
+                        size={size}
+                        eraserSize={eraserSize}
+                        color={color}
+                        opacity={opacity}
+                        activeTool={activeTool}
+                      />
+                      <input
+                        type="range"
+                        min={6}
+                        max={64}
+                        value={Math.min(64, Math.max(6, eraserSize))}
+                        onChange={(e) => onChangeEraserSize(Number(e.target.value))}
+                        className="w-full accent-[#7F8C6A]"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
+                        <span>Width</span>
+                        <EditablePxValue
+                          value={size}
+                          min={0.5}
+                          max={activeTool === 'highlighter' ? 64 : 48}
+                          decimals={1}
+                          onCommit={onChangeSize}
+                        />
+                      </div>
+                      <WidthStrokePreview
+                        isEraser={false}
+                        eraserMode={activeTool}
+                        size={size}
+                        eraserSize={eraserSize}
+                        color={color}
+                        opacity={opacity}
+                        activeTool={activeTool}
+                      />
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={activeTool === 'highlighter' ? 48 : 32}
+                        step={0.5}
+                        value={Math.min(activeTool === 'highlighter' ? 48 : 32, Math.max(0.5, size))}
+                        onChange={(e) => onChangeSize(Number(e.target.value))}
+                        className="w-full accent-[#7F8C6A]"
+                      />
+                    </div>
 
-                {/* Opacity */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[#6B7870] dark:text-[#8E9B93]">
-                    <span>Opacity</span>
-                    <span className="font-mono tabular-nums">{Math.round(opacity * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1}
-                    step={0.02}
-                    value={opacity}
-                    onChange={(e) => onChangeOpacity(Number(e.target.value))}
-                    className="w-full accent-[#7F8C6A]"
-                  />
-                </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[#6B7870] dark:text-[#8E9B93]">
+                        <span>Opacity</span>
+                        <span className="font-sans tabular-nums font-medium">{Math.round(opacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.02}
+                        value={opacity}
+                        onChange={(e) => onChangeOpacity(Number(e.target.value))}
+                        className="w-full accent-[#7F8C6A]"
+                      />
+                    </div>
 
-                {/* Smoothness (0% Raw -> 100% Straight Line) */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[#6B7870] dark:text-[#8E9B93]">
-                    <span>Smoothness</span>
-                    <span className="font-mono tabular-nums">{smoothness}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={smoothness}
-                    onChange={(e) => onChangeSmoothness(Number(e.target.value))}
-                    className="w-full accent-[#7F8C6A]"
-                  />
-                </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[#6B7870] dark:text-[#8E9B93]">
+                        <span>Smoothness</span>
+                        <span className="font-sans tabular-nums font-medium">{smoothness}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={smoothness}
+                        onChange={(e) => onChangeSmoothness(Number(e.target.value))}
+                        className="w-full accent-[#7F8C6A]"
+                      />
+                    </div>
 
-                {activeTool === 'pencil' && (
-                  <label className="flex items-center justify-between text-[#1A2420] dark:text-[#F5F0E6] cursor-pointer">
-                    <span>Graphite Grain</span>
-                    <input
-                      type="checkbox"
-                      checked={pencilTextured}
-                      onChange={(e) => onChangePencilTextured(e.target.checked)}
-                      className="accent-[#7F8C6A]"
-                    />
-                  </label>
+                    {activeTool === 'pencil' && (
+                      <label className="flex items-center justify-between text-[#1A2420] dark:text-[#F5F0E6] cursor-pointer">
+                        <span>Graphite Grain</span>
+                        <input
+                          type="checkbox"
+                          checked={pencilTextured}
+                          onChange={(e) => onChangePencilTextured(e.target.checked)}
+                          className="accent-[#7F8C6A]"
+                        />
+                      </label>
+                    )}
+                  </>
                 )}
-              </>
-            )}
               </>
             )}
           </div>
         </>
       )}
 
-      {/* MAIN CONCEPTS-STYLE RADIAL TOOL WHEEL (press & hold to move anywhere!) */}
+      {/* MAIN CONCEPTS-STYLE RADIAL TOOL WHEEL */}
       <div
         onPointerDown={handleWheelPointerDown}
         onClickCapture={(e) => {
@@ -1069,14 +1520,13 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     fontWeight="600"
                     className={
                       isActive
-                        ? 'fill-[#141918] font-mono pointer-events-none'
-                        : 'fill-[#6B7870] dark:fill-[#8E9B93] font-mono pointer-events-none'
+                        ? 'fill-[#141918] font-sans tabular-nums pointer-events-none'
+                        : 'fill-[#6B7870] dark:fill-[#8E9B93] font-sans tabular-nums pointer-events-none'
                     }
                   >
                     {isActive ? formatSlotWidth(displaySize) : slot.sizeLabel}
                   </text>
                 )}
-                {/* Icon positioned inside wedge via foreignObject */}
                 <foreignObject
                   x={iconPt.x - 8.5}
                   y={iconPt.y - 8.5}
@@ -1170,7 +1620,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
             setActivePopover((v) => (v === 'width' ? null : 'width'));
           }}
           title="Adjust pen width"
-          className={`absolute top-[60px] left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[11px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
+          className={`absolute top-[60px] left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[11px] font-sans tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'width'
               ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
               : 'text-[#1A2420] dark:text-[#F5F0E6] hover:bg-black/10 dark:hover:bg-white/10'
@@ -1179,7 +1629,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           {displaySize.toFixed(1)}
         </button>
 
-        {/* Center Color Circle Button -> Blooms Radial COPIC/HSL/RGB Color Fan! */}
+        {/* Center Color Circle Button -> Blooms Radial COPIC/HSL/RGB Color Fan */}
         <button
           type="button"
           onClick={() => {
@@ -1201,7 +1651,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
             setActivePopover((v) => (v === 'smoothness' ? null : 'smoothness'));
           }}
           title="Adjust smoothness (0% raw — 100% straight line)"
-          className={`absolute top-[134px] left-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
+          className={`absolute top-[134px] left-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-sans tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'smoothness'
               ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
               : 'text-[#4B5850] dark:text-[#D5DBD6] hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] hover:bg-black/10 dark:hover:bg-white/10'
@@ -1218,7 +1668,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
             setActivePopover((v) => (v === 'opacity' ? null : 'opacity'));
           }}
           title="Adjust opacity"
-          className={`absolute top-[134px] right-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-mono tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
+          className={`absolute top-[134px] right-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-sans tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'opacity'
               ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
               : 'text-[#4B5850] dark:text-[#D5DBD6] hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] hover:bg-black/10 dark:hover:bg-white/10'

@@ -113,7 +113,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({
                     ? 'Updates'
                     : 'W Board Updates'}
               </h2>
-              <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#6B7870] dark:text-[#8E9B93] mt-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-sans tabular-nums text-[#6B7870] dark:text-[#8E9B93] mt-0.5">
                 {hasUpdate && latest ? (
                   <>
                     <span>v{currentVersion}</span>
@@ -196,7 +196,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({
                 <div className="space-y-2 rounded-xl bg-[#EFE9DC]/70 dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#283530] p-3.5">
                   <div className="flex items-center justify-between text-[11px] font-medium text-[#1A2420] dark:text-[#F5F0E6]">
                     <span className="truncate pr-2">{progress.message}</span>
-                    <span className="font-mono tabular-nums text-[#1E3B2F] dark:text-[#C8B48A] shrink-0">
+                    <span className="font-sans tabular-nums text-[#1E3B2F] dark:text-[#C8B48A] shrink-0">
                       {progress.percent}%
                       {progress.totalBytes
                         ? ` · ${formatBytes(progress.receivedBytes)} / ${formatBytes(progress.totalBytes)}`
@@ -230,7 +230,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({
                 <p className="text-[14px] font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                   Up to date
                 </p>
-                <p className="text-[11px] font-mono text-[#6B7870] dark:text-[#8E9B93]">
+                <p className="text-[11px] font-sans tabular-nums text-[#6B7870] dark:text-[#8E9B93]">
                   v{currentVersion}
                   {result?.checkedAt ? ` · Checked ${formatCheckedTime(result.checkedAt)}` : ''}
                 </p>
@@ -263,7 +263,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({
                 <p className="text-[14px] font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                   Up to date
                 </p>
-                <p className="text-[11px] font-mono text-[#6B7870] dark:text-[#8E9B93]">
+                <p className="text-[11px] font-sans tabular-nums text-[#6B7870] dark:text-[#8E9B93]">
                   v{currentVersion}
                 </p>
               </div>

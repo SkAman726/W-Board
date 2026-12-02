@@ -125,7 +125,7 @@ export const PageSettingsModal: React.FC<{
                     max={4000}
                     value={page.customWidth || 900}
                     onChange={(e) => onUpdate({ customWidth: Number(e.target.value) || 900 })}
-                    className="w-full px-2 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] font-mono tabular-nums outline-none"
+                    className="w-full px-2 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] font-sans tabular-nums outline-none"
                   />
                 </div>
                 <div className="space-y-1">
@@ -136,7 +136,7 @@ export const PageSettingsModal: React.FC<{
                     max={4000}
                     value={page.customHeight || 1200}
                     onChange={(e) => onUpdate({ customHeight: Number(e.target.value) || 1200 })}
-                    className="w-full px-2 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] font-mono tabular-nums outline-none"
+                    className="w-full px-2 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] font-sans tabular-nums outline-none"
                   />
                 </div>
               </>
@@ -479,7 +479,7 @@ export const ShortcutsModal: React.FC<{
                 <button
                   type="button"
                   onClick={() => setRecordingAction(isRecording ? null : action)}
-                  className={`px-2.5 py-1 rounded-md font-mono text-[11px] tabular-nums border transition-colors ${
+                  className={`px-2.5 py-1 rounded-md font-sans font-medium text-[11px] tabular-nums border transition-colors ${
                     isRecording
                       ? 'border-[#C8B48A] bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
                       : 'border-[#DFD7C5] dark:border-[#2E3C37] bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] hover:border-[#7F8C6A] dark:hover:border-[#C8B48A]'

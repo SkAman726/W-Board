@@ -1729,7 +1729,18 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       const endY = grid ? snapCoord(world.y, grid.stepY) : world.y;
       let dx = endX - ms.startX;
       let dy = endY - ms.startY;
-      if (
+      const isLineOrArrow = ms.shape.shapeType === 'line' || ms.shape.shapeType === 'arrow';
+      if (isLineOrArrow) {
+        if (e.shiftKey) {
+          const len = Math.hypot(dx, dy);
+          if (len > 0.5) {
+            const rawAngle = Math.atan2(dy, dx);
+            const snappedAngle = Math.round(rawAngle / (Math.PI / 4)) * (Math.PI / 4);
+            dx = Math.cos(snappedAngle) * len;
+            dy = Math.sin(snappedAngle) * len;
+          }
+        }
+      } else if (
         e.shiftKey ||
         ms.shape.shapeType === 'square' ||
         ms.shape.shapeType === 'circle' ||
@@ -2052,7 +2063,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
           onShapeConvertedRef.current?.(snapped, snappedDebug);
         }
       } else {
-        // Track whether this tap over a text box was just a tiny click (so a double-click can strip the stray dot)
+        // Single-clicking directly on a text box with Pen/ink tool selects it and shows the Edit option
+        // without leaving a stray ink dot. Dragging across text still draws ink normally.
         if (lastInkTextTapRef.current && lastInkTextTapRef.current.strokeId === stroke.id) {
           const pts = stroke.points;
           const firstPt = pts[0];
@@ -2061,7 +2073,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
             firstPt && lastPt
               ? Math.hypot(lastPt.x - firstPt.x, lastPt.y - firstPt.y) * viewportRef.current.scale
               : 0;
-          lastInkTextTapRef.current.wasTinyTap = pts.length <= 5 && spanScreen <= 8;
+          const isTinyTap = pts.length <= 5 && spanScreen <= 8;
+          lastInkTextTapRef.current.wasTinyTap = isTinyTap;
+          if (isTinyTap) {
+            onSelectionChange([{ kind: 'text', id: lastInkTextTapRef.current.textBoxId }]);
+            scheduleActiveRender();
+            return;
+          }
         }
         const next: PageContentData = {
           ...contentRef.current,

@@ -24,71 +24,14 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import type { PageMeta, PaperStyle, PolygonConfig, ShapeType, ThemeMode } from '../types';
+import type { PageMeta, PolygonConfig, ShapeType, ThemeMode } from '../types';
+import { PAPER_STYLE_OPTIONS, PaperPatternPreviewSvg } from './PaperPatternPreview';
 
 const PAPER_BG_SWATCHES = ['#1A221F', '#121716', '#F5F0E6', '#FFFFFF'];
 
-const PAPER_STYLES: Array<{ id: PaperStyle; label: string }> = [
-  { id: 'ruled', label: 'Ruled Paper' },
-  { id: 'dot', label: 'Dot Grid' },
-  { id: 'grid', label: 'Square Grid' },
-  { id: 'blank', label: 'Blank Paper' },
-];
-
-const PaperPatternPreviewSvg: React.FC<{ style: PaperStyle }> = ({ style }) => {
-  return (
-    <svg viewBox="0 0 64 36" className="w-full h-full" aria-hidden="true">
-      {style === 'ruled' && (
-        <>
-          <line x1="14" y1="3" x2="14" y2="33" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
-          <line x1="6" y1="9" x2="58" y2="9" stroke="currentColor" strokeOpacity="0.8" strokeWidth="1.2" strokeLinecap="round" />
-          <line x1="6" y1="15.5" x2="58" y2="15.5" stroke="currentColor" strokeOpacity="0.8" strokeWidth="1.2" strokeLinecap="round" />
-          <line x1="6" y1="22" x2="58" y2="22" stroke="currentColor" strokeOpacity="0.8" strokeWidth="1.2" strokeLinecap="round" />
-          <line x1="6" y1="28.5" x2="58" y2="28.5" stroke="currentColor" strokeOpacity="0.8" strokeWidth="1.2" strokeLinecap="round" />
-        </>
-      )}
-      {style === 'dot' && (
-        <>
-          {[10, 21, 32, 43, 54].map((x) =>
-            [8, 18, 28].map((y) => (
-              <circle key={`${x}-${y}`} cx={x} cy={y} r="1.45" fill="currentColor" fillOpacity="0.85" />
-            ))
-          )}
-        </>
-      )}
-      {style === 'grid' && (
-        <>
-          {[12, 22, 32, 42, 52].map((x) => (
-            <line key={`v-${x}`} x1={x} y1="4" x2={x} y2="32" stroke="currentColor" strokeOpacity="0.65" strokeWidth="1" />
-          ))}
-          {[9, 18, 27].map((y) => (
-            <line key={`h-${y}`} x1="6" y1={y} x2="58" y2={y} stroke="currentColor" strokeOpacity="0.65" strokeWidth="1" />
-          ))}
-        </>
-      )}
-      {style === 'blank' && (
-        <>
-          <path
-            d="M21 5 H37 L43 11 V31 H21 Z"
-            fill="none"
-            stroke="currentColor"
-            strokeOpacity="0.75"
-            strokeWidth="1.35"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M37 5 V11 H43"
-            fill="none"
-            stroke="currentColor"
-            strokeOpacity="0.75"
-            strokeWidth="1.35"
-            strokeLinejoin="round"
-          />
-        </>
-      )}
-    </svg>
-  );
-};
+const TOP_BAR_PAPER_STYLES = (['blank', 'ruled', 'grid', 'dot'] as const).map(
+  (id) => PAPER_STYLE_OPTIONS.find((opt) => opt.id === id)!
+);
 
 const MANUAL_SHAPES: Array<{ id: ShapeType; label: string }> = [
   { id: 'line', label: 'Line' },
@@ -385,7 +328,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-medium text-[#647268] dark:text-[#96A29A]">Paper Style</div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {PAPER_STYLES.map((st) => (
+                    {TOP_BAR_PAPER_STYLES.map((st) => (
                       <button
                         key={st.id}
                         type="button"
@@ -394,11 +337,11 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                         onClick={() => onUpdatePaper({ paperStyle: st.id })}
                         className={`h-11 px-1.5 py-1 rounded-lg flex items-center justify-center border transition-colors ${
                           activePage.paperStyle === st.id
-                            ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] border-[#1E3B2F] dark:border-[#C8B48A] shadow-sm'
-                            : 'bg-[#F5F0E6] dark:bg-[#232F2B] text-[#45534B] dark:text-[#C5CFC8] border-[#DFD7C5] dark:border-[#32413B] hover:bg-[#EAE2D1] dark:hover:bg-[#2B3A35]'
+                            ? 'bg-[#1E3B2F]/12 dark:bg-[#C8B48A]/18 border-[#1E3B2F] dark:border-[#C8B48A] ring-1 ring-[#1E3B2F]/35 dark:ring-[#C8B48A]/45'
+                            : 'bg-[#F5F0E6] dark:bg-[#232F2B] border-[#DFD7C5] dark:border-[#32413B] hover:bg-[#EAE2D1] dark:hover:bg-[#2B3A35]'
                         }`}
                       >
-                        <PaperPatternPreviewSvg style={st.id} />
+                        <PaperPatternPreviewSvg styleId={st.id} dark={theme === 'dark'} className="w-full h-8" />
                       </button>
                     ))}
                   </div>
@@ -535,7 +478,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                         />
                         {isPolygonTile && (
                           <span
-                            className={`absolute bottom-1 right-1.5 text-[9px] font-mono font-bold leading-none ${
+                            className={`absolute bottom-1 right-1.5 text-[9px] font-sans tabular-nums font-bold leading-none ${
                               tileActive ? 'text-[#F5F0E6]/90 dark:text-[#141918]/90' : 'text-[#647268] dark:text-[#96A29A]'
                             }`}
                           >
@@ -554,7 +497,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                       <span className="font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
                         {getPolygonName(polygonConfig.sides)}
                       </span>
-                      <span className="text-[10px] font-mono text-[#7F8C6A]">3–24</span>
+                      <span className="text-[10px] font-sans tabular-nums text-[#7F8C6A]">3–24</span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
@@ -591,7 +534,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                               setPolygonSides(Number.isFinite(val) && sidesDraft !== '' ? val : polygonConfig.sides);
                             }
                           }}
-                          className="w-12 h-6 text-center rounded-md bg-[#F5F0E6] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#32413B] font-mono text-xs text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A]"
+                          className="w-12 h-6 text-center rounded-md bg-[#F5F0E6] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#32413B] font-sans tabular-nums text-xs text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A]"
                           aria-label="Number of polygon sides"
                         />
                         <button
@@ -612,7 +555,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                           type="button"
                           title={getPolygonName(n)}
                           onClick={() => setPolygonSides(n)}
-                          className={`py-1 rounded font-mono text-[11px] font-medium transition-colors ${
+                          className={`py-1 rounded font-sans tabular-nums text-[11px] font-medium transition-colors ${
                             polygonConfig.sides === n
                               ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
                               : 'bg-[#F5F0E6] dark:bg-[#232F2B] text-[#45534B] dark:text-[#C5CFC8] hover:bg-[#EAE2D1] dark:hover:bg-[#2E3E38]'
@@ -626,7 +569,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-[11px] text-[#647268] dark:text-[#96A29A]">
                         <span>Rotation</span>
-                        <span className="font-mono tabular-nums text-[#1A2420] dark:text-[#F5F0E6]">
+                        <span className="font-sans tabular-nums text-[#1A2420] dark:text-[#F5F0E6]">
                           {polygonConfig.angleDeg}°
                         </span>
                       </div>
@@ -739,7 +682,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                 ? 'Zoom is locked (unlock to change zoom)'
                 : 'Click for zoom presets · Double-click to reset to 100%'
             }
-            className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-mono tabular-nums whitespace-nowrap transition-colors ${
+            className={`relative z-40 flex items-center gap-1 px-2 py-1 rounded text-xs font-sans font-medium tabular-nums whitespace-nowrap transition-colors ${
               zoomLocked
                 ? 'text-[#1E3B2F] dark:text-[#C8B48A] bg-[#C8B48A]/20'
                 : zoomMenuOpen
@@ -766,7 +709,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                         onSelectZoom(preset);
                         setZoomMenuOpen(false);
                       }}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg font-mono tabular-nums transition-colors ${
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg font-sans tabular-nums transition-colors ${
                         isCurrent
                           ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] font-semibold'
                           : 'text-[#2C3A33] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'
@@ -863,7 +806,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                     Updates
                   </span>
                   {hasUpdateAvailable ? (
-                    <span className="text-[11px] font-mono tabular-nums font-medium text-[#1E3B2F] dark:text-[#C8B48A]">
+                    <span className="text-[11px] font-sans tabular-nums font-medium text-[#1E3B2F] dark:text-[#C8B48A]">
                       {updateVersionLabel ? `v${updateVersionLabel}` : 'New'}
                     </span>
                   ) : (
@@ -893,17 +836,6 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                   <Keyboard className="w-3.5 h-3.5 text-[#7F8C6A]" />
                   Shortcuts
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onFitToContent();
-                    setSettingsMenuOpen(false);
-                  }}
-                  className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 text-[#36443D] dark:text-[#D5DCD6] hover:bg-[#EFE9DC] dark:hover:bg-[#26332E] transition-colors"
-                >
-                  <Maximize2 className="w-3.5 h-3.5 text-[#7F8C6A]" />
-                  Fit to Content
-                </button>
                 <div className="h-px bg-[#E5DEC9] dark:bg-[#2B3733] my-1" />
                 <button
                   type="button"
@@ -917,7 +849,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                     <Bug className="w-3.5 h-3.5 text-[#C8B48A]" />
                     Shape Debug
                   </span>
-                  <span className="text-[11px] font-mono text-[#7F8C6A] dark:text-[#C8B48A]">
+                  <span className="text-[11px] font-sans font-medium text-[#7F8C6A] dark:text-[#C8B48A]">
                     {shapeDebugMode ? 'On' : 'Off'}
                   </span>
                 </button>

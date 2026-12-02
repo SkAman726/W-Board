@@ -5,7 +5,14 @@ export interface PageHistoryEntry {
   content: PageContentData;
   paperMeta?: Pick<
     PageMeta,
-    'backgroundColor' | 'paperStyle' | 'pageMode' | 'pageSize' | 'orientation' | 'templateId'
+    | 'backgroundColor'
+    | 'paperStyle'
+    | 'pageMode'
+    | 'pageSize'
+    | 'orientation'
+    | 'customWidth'
+    | 'customHeight'
+    | 'templateId'
   >;
 }
 

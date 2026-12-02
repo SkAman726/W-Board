@@ -14,6 +14,8 @@ import type {
 export const PAGE_DIMENSIONS: Record<Exclude<PageSize, 'custom'>, { width: number; height: number }> = {
   A4: { width: 794, height: 1123 },
   A3: { width: 1123, height: 1587 },
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
   Letter: { width: 816, height: 1056 },
 };
 
@@ -23,10 +25,16 @@ export function getFixedPageSize(
   customWidth?: number,
   customHeight?: number
 ): { width: number; height: number } {
-  const base =
-    pageSize === 'custom'
-      ? { width: Math.max(300, customWidth || 900), height: Math.max(300, customHeight || 1200) }
-      : PAGE_DIMENSIONS[pageSize];
+  if (pageSize === 'custom') {
+    return {
+      width: Math.max(240, customWidth || 1280),
+      height: Math.max(240, customHeight || 900),
+    };
+  }
+  if (pageSize === '720p' || pageSize === '1080p') {
+    return PAGE_DIMENSIONS[pageSize];
+  }
+  const base = PAGE_DIMENSIONS[pageSize];
   if (orientation === 'landscape') {
     return {
       width: Math.max(base.width, base.height),

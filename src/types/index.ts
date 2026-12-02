@@ -28,9 +28,17 @@ export type ShapeType =
   | 'flowchart-io';
 
 export type PageMode = 'infinite' | 'fixed';
-export type PageSize = 'A4' | 'A3' | 'Letter' | 'custom';
+export type PageSize = 'A4' | 'A3' | '720p' | '1080p' | 'Letter' | 'custom';
 export type PageOrientation = 'portrait' | 'landscape';
-export type PaperStyle = 'dot' | 'grid' | 'ruled' | 'blank';
+export type PaperStyle =
+  | 'blank'
+  | 'ruled'
+  | 'dot'
+  | 'grid'
+  | 'graph'
+  | 'isometric'
+  | 'cornell'
+  | 'music';
 export type PageTemplateId = 'none' | 'cornell' | 'planner' | 'storyboard' | 'isometric';
 
 export type PressureCurvePreset = 'soft' | 'balanced' | 'firm';

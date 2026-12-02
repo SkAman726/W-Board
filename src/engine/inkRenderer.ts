@@ -179,7 +179,7 @@ function dequantizeRenderPoints(pts: StrokePoint[], minSpacing: number): StrokeP
   const n = deduped.length;
   if (n < 3) return deduped;
 
-  const maxShift = Math.min(0.85, Math.max(0.45, minSpacing * 0.36));
+  const maxShift = Math.min(0.65, Math.max(0.35, minSpacing * 0.38));
   const xs = new Float64Array(n);
   const ys = new Float64Array(n);
   for (let i = 0; i < n; i++) {
@@ -442,7 +442,7 @@ export function drawStroke(
   }
 
   const usePressure = isStrokePressureActive(stroke);
-  const strokeDeqSpacing = Math.max(1.25, Math.min(3.2, stroke.size * 0.45));
+  const strokeDeqSpacing = Math.max(0.95, Math.min(1.65, stroke.size * 0.22));
 
   // Fast GPU-accelerated constant-width path (Pressure OFF on Pen / Brush / Smooth Pencil)
   // Cached in Path2D WeakMap so scrolling/panning/zooming does zero geometry recomputation.
@@ -533,8 +533,8 @@ export function drawStroke(
     }
   }
 
-  // Dequantize integer-grid steps so ribbon edges at 100% zoom are as smooth as 500% zoom.
-  const minRibbonSpacing = Math.max(1.4, Math.min(3.2, stroke.size * 0.38));
+  // Dequantize integer-grid steps so ribbon edges stay smooth without live tip snapping.
+  const minRibbonSpacing = Math.max(1.05, Math.min(1.8, stroke.size * 0.24));
   const renderPts = dequantizeRenderPoints(pts, minRibbonSpacing);
   const renderStroke = renderPts === pts ? stroke : { ...stroke, points: renderPts };
 
@@ -884,7 +884,44 @@ export function drawLaserTrail(ctx: CanvasRenderingContext2D, trail: LaserTrail,
 }
 
 export const PAPER_GRID_SPACING = 28;
+export const PAPER_GRAPH_SPACING = 16;
 export const PAPER_RULED_SPACING = 38;
+
+export function getArtboardDimensionsPx(page: PageMeta): { width: number; height: number } | null {
+  if (page.pageMode !== 'fixed') return null;
+  let w = 794;
+  let h = 1123;
+  switch (page.pageSize) {
+    case 'A4':
+      w = 794;
+      h = 1123;
+      break;
+    case 'A3':
+      w = 1123;
+      h = 1587;
+      break;
+    case '720p':
+      w = 1280;
+      h = 720;
+      break;
+    case '1080p':
+      w = 1920;
+      h = 1080;
+      break;
+    case 'Letter':
+      w = 816;
+      h = 1056;
+      break;
+    case 'custom':
+      w = Math.max(200, Math.min(8000, Math.round(page.customWidth || 1200)));
+      h = Math.max(200, Math.min(8000, Math.round(page.customHeight || 900)));
+      return { width: w, height: h };
+  }
+  if (page.pageSize !== '720p' && page.pageSize !== '1080p' && page.orientation === 'landscape') {
+    return { width: h, height: w };
+  }
+  return { width: w, height: h };
+}
 
 export function getPaperGridStep(
   paperStyle: PageMeta['paperStyle']
@@ -892,11 +929,20 @@ export function getPaperGridStep(
   if (paperStyle === 'grid' || paperStyle === 'dot') {
     return { stepX: PAPER_GRID_SPACING, stepY: PAPER_GRID_SPACING };
   }
-  if (paperStyle === 'ruled') {
+  if (paperStyle === 'graph') {
+    return { stepX: PAPER_GRAPH_SPACING, stepY: PAPER_GRAPH_SPACING };
+  }
+  if (paperStyle === 'isometric') {
+    return { stepX: 32, stepY: 18.475 };
+  }
+  if (paperStyle === 'ruled' || paperStyle === 'cornell') {
     return { stepX: 0, stepY: PAPER_RULED_SPACING };
   }
   return null;
 }
+
+export const ARTBOARD_ORIGIN_X = 60;
+export const ARTBOARD_ORIGIN_Y = 40;
 
 export function drawPaperBackground(
   ctx: CanvasRenderingContext2D,
@@ -904,21 +950,25 @@ export function drawPaperBackground(
   viewport: ViewportTransform,
   canvasWidth: number,
   canvasHeight: number,
-  appTheme: 'dark' | 'light'
+  appTheme: 'dark' | 'light',
+  showArtboardGuide = true
 ) {
   const bg = page.backgroundColor || (appTheme === 'dark' ? '#1A221F' : '#F5F0E6');
   const lightPaper = isLightColor(bg);
   const patternColor = lightPaper ? 'rgba(30, 59, 47, 0.11)' : 'rgba(245, 240, 230, 0.09)';
+  const strongPatternColor = lightPaper ? 'rgba(30, 59, 47, 0.22)' : 'rgba(200, 180, 138, 0.20)';
+  const artboard = getArtboardDimensionsPx(page);
 
-  // Full-bleed infinite sketchpad background
   ctx.save();
+
+  // Always fill full infinite canvas background so paper patterns extend seamlessly
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
   ctx.translate(viewport.x, viewport.y);
   ctx.scale(viewport.scale, viewport.scale);
 
-  // Visible world bounds
+  // Full visible world bounds across the infinite canvas
   const minX = -viewport.x / viewport.scale;
   const minY = -viewport.y / viewport.scale;
   const maxX = (canvasWidth - viewport.x) / viewport.scale;
@@ -962,6 +1012,79 @@ export function drawPaperBackground(
       ctx.lineTo(maxX, y);
     }
     ctx.stroke();
+  } else if (page.paperStyle === 'graph' && viewport.scale >= 0.2) {
+    // Engineering graph paper: fine minor sub-grid + accented 5x5 major lines
+    const minor = PAPER_GRAPH_SPACING;
+    const major = minor * 5;
+    const gx0 = Math.floor(minX / minor) * minor;
+    const gy0 = Math.floor(minY / minor) * minor;
+
+    if (viewport.scale >= 0.45) {
+      ctx.strokeStyle = lightPaper ? 'rgba(30, 59, 47, 0.075)' : 'rgba(245, 240, 230, 0.055)';
+      ctx.lineWidth = 0.65 / viewport.scale;
+      ctx.beginPath();
+      for (let x = gx0; x <= maxX; x += minor) {
+        if (Math.round(x / minor) % 5 === 0) continue;
+        ctx.moveTo(x, minY);
+        ctx.lineTo(x, maxY);
+      }
+      for (let y = gy0; y <= maxY; y += minor) {
+        if (Math.round(y / minor) % 5 === 0) continue;
+        ctx.moveTo(minX, y);
+        ctx.lineTo(maxX, y);
+      }
+      ctx.stroke();
+    }
+
+    const mx0 = Math.floor(minX / major) * major;
+    const my0 = Math.floor(minY / major) * major;
+    ctx.strokeStyle = strongPatternColor;
+    ctx.lineWidth = 1.0 / viewport.scale;
+    ctx.beginPath();
+    for (let x = mx0; x <= maxX; x += major) {
+      ctx.moveTo(x, minY);
+      ctx.lineTo(x, maxY);
+    }
+    for (let y = my0; y <= maxY; y += major) {
+      ctx.moveTo(minX, y);
+      ctx.lineTo(maxX, y);
+    }
+    ctx.stroke();
+  } else if (page.paperStyle === 'isometric' && viewport.scale >= 0.25) {
+    // 30° / 150° / vertical isometric drafting grid
+    const step = 36;
+    const tan30 = Math.tan(Math.PI / 6); // ~0.57735
+    const dx = step * Math.cos(Math.PI / 6);
+    const dy = step;
+    const ix0 = Math.floor(minX / dx) * dx;
+
+    ctx.strokeStyle = patternColor;
+    ctx.lineWidth = 0.8 / viewport.scale;
+    ctx.beginPath();
+
+    // Vertical lines
+    for (let x = ix0; x <= maxX; x += dx) {
+      ctx.moveTo(x, minY);
+      ctx.lineTo(x, maxY);
+    }
+
+    // +30° diagonals (y = tan30 * x + c)
+    const spanX = maxX - minX;
+    const cMin1 = Math.floor((minY - tan30 * maxX) / dy) * dy;
+    const cMax1 = Math.ceil((maxY - tan30 * minX) / dy) * dy;
+    for (let c = cMin1; c <= cMax1; c += dy) {
+      ctx.moveTo(minX, tan30 * minX + c);
+      ctx.lineTo(minX + spanX, tan30 * (minX + spanX) + c);
+    }
+
+    // -30° diagonals (y = -tan30 * x + c)
+    const cMin2 = Math.floor((minY + tan30 * minX) / dy) * dy;
+    const cMax2 = Math.ceil((maxY + tan30 * maxX) / dy) * dy;
+    for (let c = cMin2; c <= cMax2; c += dy) {
+      ctx.moveTo(minX, -tan30 * minX + c);
+      ctx.lineTo(minX + spanX, -tan30 * (minX + spanX) + c);
+    }
+    ctx.stroke();
   } else if (page.paperStyle === 'ruled' && viewport.scale >= 0.2) {
     const lineSpacing = PAPER_RULED_SPACING;
     const sy = Math.floor(minY / lineSpacing) * lineSpacing;
@@ -973,6 +1096,70 @@ export function drawPaperBackground(
       ctx.lineTo(maxX, y);
     }
     ctx.stroke();
+  } else if (page.paperStyle === 'cornell' && viewport.scale >= 0.2) {
+    // Cornell notes: ruled body + left cue margin + top title header divider
+    const lineSpacing = PAPER_RULED_SPACING;
+    const headerY = artboard ? 40 + 114 : 114;
+    const cueX = artboard ? 60 + 210 : 240;
+    const sy = Math.max(headerY + lineSpacing, Math.floor(minY / lineSpacing) * lineSpacing);
+
+    ctx.strokeStyle = patternColor;
+    ctx.lineWidth = 0.85 / viewport.scale;
+    ctx.beginPath();
+    for (let y = sy; y <= maxY; y += lineSpacing) {
+      ctx.moveTo(minX, y);
+      ctx.lineTo(maxX, y);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = strongPatternColor;
+    ctx.lineWidth = 1.4 / viewport.scale;
+    ctx.beginPath();
+    if (headerY >= minY && headerY <= maxY) {
+      ctx.moveTo(minX, headerY);
+      ctx.lineTo(maxX, headerY);
+    }
+    if (cueX >= minX && cueX <= maxX) {
+      ctx.moveTo(cueX, Math.max(minY, headerY));
+      ctx.lineTo(cueX, maxY);
+    }
+    ctx.stroke();
+  } else if (page.paperStyle === 'music' && viewport.scale >= 0.2) {
+    // 5-line musical staves with comfortable inter-staff spacing
+    const lineGap = 11;
+    const staffBlock = 124;
+    const firstBlock = Math.floor(minY / staffBlock) * staffBlock;
+    ctx.strokeStyle = patternColor;
+    ctx.lineWidth = 0.9 / viewport.scale;
+    ctx.beginPath();
+    for (let baseY = firstBlock; baseY <= maxY; baseY += staffBlock) {
+      for (let s = 0; s < 5; s++) {
+        const y = baseY + 34 + s * lineGap;
+        if (y < minY || y > maxY) continue;
+        ctx.moveTo(minX, y);
+        ctx.lineTo(maxX, y);
+      }
+    }
+    ctx.stroke();
+  }
+
+  // Concepts-style crisp light Artboard boundary border overlay (works on all paper styles & custom sizes)
+  if (artboard && showArtboardGuide) {
+    const ax = ARTBOARD_ORIGIN_X;
+    const ay = ARTBOARD_ORIGIN_Y;
+    const aw = artboard.width;
+    const ah = artboard.height;
+
+    ctx.save();
+    // Ultra-subtle interior wash so artboard boundary is unmistakable even on blank paper
+    ctx.fillStyle = lightPaper ? 'rgba(30, 59, 47, 0.018)' : 'rgba(245, 240, 230, 0.022)';
+    ctx.fillRect(ax, ay, aw, ah);
+
+    // Clean, sharp light artboard border hairline
+    ctx.strokeStyle = lightPaper ? 'rgba(30, 59, 47, 0.36)' : 'rgba(220, 232, 228, 0.44)';
+    ctx.lineWidth = 1.15 / viewport.scale;
+    ctx.strokeRect(ax, ay, aw, ah);
+    ctx.restore();
   }
 
   ctx.restore();

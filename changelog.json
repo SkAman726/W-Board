@@ -1,11 +1,28 @@
 {
-  "version": "1.3.2",
-  "title": "W Board 1.3.2",
-  "summary": "Test",
+  "version": "1.3.3",
+  "title": "W Board 1.3.3",
+  "summary": "Refined dark aesthetic, artboard sizing and clean artboard exports, smoother ink rendering, and upgraded radial wheel and navigation controls.",
   "features": [
-    "Logo Changed"
+    "Redesigned dark theme with Forest, Sage, Sand, and Cream palette, Nunito Sans typography, and new W Board app logo",
+    "Added Artboard size options (A4, A3, 720p, 1080p, and custom px/cm dimensions) with canvas artboard borders across all paper styles",
+    "Strict artboard-size PNG and PDF exports when using an artboard instead of infinite canvas",
+    "Added Zoom percentage dropdown presets with double-click to reset to 100%",
+    "Redesigned curved RGB and HSL color sliders on the radial wheel with automatic left/right side expansion",
+    "Pressing the eraser shortcut again now toggles back to your previously used tool",
+    "Direct text editing and hover outlines when clicking existing text with the Text tool",
+    "Added a button in the Gallery to return directly to the currently open note",
+    "Added smooth slide animations for the Notebook/Pages drawer and right-side Drawing Settings panel",
+    "Streamlined minimal Settings menu with quick top-bar paper options (Blank, Ruled, Boxed, Dotted) and improved update notification popup",
+    "Renamed newly created pages to Page 1, Page 2, Page 3 instead of Sketch"
   ],
   "fixes": [
-    
+    "Fixed rough stroke edges at 100% zoom and reduced jitter for smoother handwriting",
+    "Fixed pen tip flickering when writing slowly",
+    "Fixed Shift-constrained straight line and arrow drawing",
+    "Fixed Pen, Eraser, Text, and Copic panels rendering behind the tool wheel and aligned the color picker inside the wheel boundary",
+    "Fixed slight blurriness in the Notebook and Pages drawer",
+    "Fixed app update detection so newly pushed versions appear properly",
+    "Removed number input up/down spinner arrows across all settings panels and fixed percentage label fonts",
+    "Cleaned up the top bar title to W Board and removed the duplicate Fit to Content option from Settings"
   ]
 }

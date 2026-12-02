@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { createStarterData, DEFAULT_DRAWING_SETTINGS, DEFAULT_PREFERENCES } from './lib/defaults';
 import {
   bootstrapLocalStorage,
@@ -157,6 +158,7 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<CanvasToolType>('pen');
   const activeToolRef = useRef<CanvasToolType>('pen');
   activeToolRef.current = activeTool;
+  const lastNonEraserToolRef = useRef<CanvasToolType>('pen');
   const lastSizedToolRef = useRef<CanvasToolType>('pen');
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PREFERENCES.penPresets[0].id);
   const [color, setColor] = useState(() => prefs.drawing.defaultPenColor);
@@ -652,10 +654,12 @@ export default function App() {
       paperMeta: {
         backgroundColor: activePage.backgroundColor,
         paperStyle: activePage.paperStyle,
-        pageMode: 'infinite',
+        pageMode: activePage.pageMode,
         pageSize: activePage.pageSize,
         orientation: activePage.orientation,
-        templateId: 'none',
+        customWidth: activePage.customWidth,
+        customHeight: activePage.customHeight,
+        templateId: activePage.templateId ?? 'none',
       },
     });
     if (!prevEntry) return;
@@ -678,10 +682,12 @@ export default function App() {
       paperMeta: {
         backgroundColor: activePage.backgroundColor,
         paperStyle: activePage.paperStyle,
-        pageMode: 'infinite',
+        pageMode: activePage.pageMode,
         pageSize: activePage.pageSize,
         orientation: activePage.orientation,
-        templateId: 'none',
+        customWidth: activePage.customWidth,
+        customHeight: activePage.customHeight,
+        templateId: activePage.templateId ?? 'none',
       },
     });
     if (!nextEntry) return;
@@ -767,18 +773,22 @@ export default function App() {
       setPrefs((prev) =>
         prev.preferredEraserTool === tool ? prev : { ...prev, preferredEraserTool: tool }
       );
-    } else if (tool === 'highlighter') {
-      setOpacity((o) => {
-        if (o > 0.6) nonHighlighterOpacityRef.current = o;
-        return o > 0.6 ? 0.36 : o;
-      });
-    } else if (tool === 'pen' || tool === 'fountain' || tool === 'pencil' || tool === 'brush' || tool === 'shape') {
-      setOpacity((o) => (o <= 0.6 ? nonHighlighterOpacityRef.current : o));
+    } else {
+      lastNonEraserToolRef.current = tool;
+      if (tool === 'highlighter') {
+        setOpacity((o) => {
+          if (o > 0.6) nonHighlighterOpacityRef.current = o;
+          return o > 0.6 ? 0.36 : o;
+        });
+      } else if (tool === 'pen' || tool === 'fountain' || tool === 'pencil' || tool === 'brush' || tool === 'shape') {
+        setOpacity((o) => (o <= 0.6 ? nonHighlighterOpacityRef.current : o));
+      }
     }
   }, []);
 
   const handleSelectPreset = useCallback((preset: PenPreset) => {
     setActiveTool(preset.tool);
+    lastNonEraserToolRef.current = preset.tool;
     setActivePresetId(preset.id);
     setColor(preset.color);
     // Preserve this tool's independent workspace width until the user explicitly changes it
@@ -1096,10 +1106,18 @@ export default function App() {
           handleSelectTool('laser');
           break;
         case 'toolEraser':
-          handleSelectTool(prefs.preferredEraserTool);
+          if (activeToolRef.current === 'stroke-eraser' || activeToolRef.current === 'partial-eraser') {
+            handleSelectTool(lastNonEraserToolRef.current || 'pen');
+          } else {
+            handleSelectTool(prefs.preferredEraserTool);
+          }
           break;
         case 'toolPartialEraser':
-          handleSelectTool('partial-eraser');
+          if (activeToolRef.current === 'partial-eraser') {
+            handleSelectTool(lastNonEraserToolRef.current || 'pen');
+          } else {
+            handleSelectTool('partial-eraser');
+          }
           break;
         case 'toolLasso':
           handleSelectTool('lasso');
@@ -1590,21 +1608,30 @@ export default function App() {
     });
   };
 
-  const handleUpdatePaper = (patch: Partial<Pick<PageMeta, 'paperStyle' | 'backgroundColor'>>) => {
+  const handleUpdatePaper = (
+    patch: Partial<
+      Pick<
+        PageMeta,
+        'paperStyle' | 'backgroundColor' | 'pageMode' | 'pageSize' | 'orientation' | 'customWidth' | 'customHeight'
+      >
+    >
+  ) => {
     if (!activePage) return;
     historyRef.current.push(activePage.id, {
-      label: 'Paper Style Change',
+      label: 'Paper & Artboard Change',
       content: activeContent,
       paperMeta: {
         backgroundColor: activePage.backgroundColor,
         paperStyle: activePage.paperStyle,
-        pageMode: 'infinite',
+        pageMode: activePage.pageMode,
         pageSize: activePage.pageSize,
         orientation: activePage.orientation,
-        templateId: 'none',
+        customWidth: activePage.customWidth,
+        customHeight: activePage.customHeight,
+        templateId: activePage.templateId ?? 'none',
       },
     });
-    const updated: PageMeta = { ...activePage, ...patch, pageMode: 'infinite', updatedAt: Date.now() };
+    const updated: PageMeta = { ...activePage, ...patch, updatedAt: Date.now() };
     setPages((prev) => prev.map((p) => (p.id === activePage.id ? updated : p)));
     setHistoryTick((t) => t + 1);
   };
@@ -2501,40 +2528,43 @@ export default function App() {
         />
       )}
 
-      {openModal === 'drawing' && (
-        <DrawingSettingsModal
-          settings={prefs.drawing}
-          onChange={handleUpdateDrawingSettings}
-          onRestoreDefaults={() => {
-            setColor(DEFAULT_DRAWING_SETTINGS.defaultPenColor);
-            const resetWidths = buildDefaultToolWidths(
-              DEFAULT_DRAWING_SETTINGS.defaultPenSize,
-              prefs.penPresets
-            );
-            setToolWidths(resetWidths);
-            toolWidthsRef.current = resetWidths;
-            if (activeWorkspaceId) {
-              workspaceToolWidthsRef.current[activeWorkspaceId] = resetWidths;
-            }
-            setSize(resetWidths[activeToolRef.current] ?? DEFAULT_DRAWING_SETTINGS.defaultPenSize);
-            setOpacity(DEFAULT_DRAWING_SETTINGS.defaultPenOpacity);
-            notify('Restored default drawing settings');
-          }}
-          onSaveLocalBackup={async () => {
-            const snap = await createLocalBackupOnDisk();
-            if (snap) {
-              notify(`Saved local snapshot (${snap.filename})`);
-            } else {
-              notify('Saved locally in browser storage');
-            }
-          }}
-          currentVersion={currentAppVersion}
-          updateStatus={updateStatus}
-          latestUpdateVersion={updateResult?.latest?.version}
-          onOpenUpdates={handleOpenUpdatesFromSettings}
-          onClose={() => setOpenModal(null)}
-        />
-      )}
+      <AnimatePresence>
+        {openModal === 'drawing' && (
+          <DrawingSettingsModal
+            key="drawing-settings-drawer"
+            settings={prefs.drawing}
+            activePage={activePage}
+            theme={prefs.theme}
+            onToggleTheme={handleToggleTheme}
+            onUpdatePaper={handleUpdatePaper}
+            onChange={handleUpdateDrawingSettings}
+            onRestoreDefaults={() => {
+              setColor(DEFAULT_DRAWING_SETTINGS.defaultPenColor);
+              const resetWidths = buildDefaultToolWidths(
+                DEFAULT_DRAWING_SETTINGS.defaultPenSize,
+                prefs.penPresets
+              );
+              setToolWidths(resetWidths);
+              toolWidthsRef.current = resetWidths;
+              if (activeWorkspaceId) {
+                workspaceToolWidthsRef.current[activeWorkspaceId] = resetWidths;
+              }
+              setSize(resetWidths[activeToolRef.current] ?? DEFAULT_DRAWING_SETTINGS.defaultPenSize);
+              setOpacity(DEFAULT_DRAWING_SETTINGS.defaultPenOpacity);
+              notify('Restored default drawing settings');
+            }}
+            onSaveLocalBackup={async () => {
+              const snap = await createLocalBackupOnDisk();
+              if (snap) {
+                notify(`Saved local snapshot (${snap.filename})`);
+              } else {
+                notify('Saved locally in browser storage');
+              }
+            }}
+            onClose={() => setOpenModal(null)}
+          />
+        )}
+      </AnimatePresence>
 
       {openModal === 'shortcuts' && (
         <ShortcutsModal
