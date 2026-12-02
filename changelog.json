@@ -1,14 +1,11 @@
 {
-  "version": "1.3.1",
-  "title": "W Board 1.3.1",
+  "version": "1.3.2",
+  "title": "W Board 1.3.2",
   "summary": "Test",
   "features": [
-    "Themed Changed",
-    "Zoom Drop Down"
+    "Logo Changed"
   ],
   "fixes": [
-    "Overlapping Issue Fixed",
-    "Pen Edge pixelation issue fixed",
-    ""
+    
   ]
 }
