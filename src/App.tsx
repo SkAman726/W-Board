@@ -765,6 +765,11 @@ export default function App() {
   const handleSelectTool = useCallback((tool: CanvasToolType) => {
     setActiveTool(tool);
     setActivePresetId(null);
+    if (tool !== 'text' && tool !== 'select' && tool !== 'lasso') {
+      setSelectedRefs((prev) =>
+        prev.length > 0 && prev.every((r) => r.kind === 'text') ? [] : prev
+      );
+    }
     if (tool in toolWidthsRef.current) {
       lastSizedToolRef.current = tool;
       setSize(toolWidthsRef.current[tool]);

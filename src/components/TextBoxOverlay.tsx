@@ -56,8 +56,10 @@ const EditableTextBox: React.FC<{
   tb: TextBoxObject;
   isEditing: boolean;
   isSelected: boolean;
+  isTextTool: boolean;
   canReEdit: boolean;
   allowSelectOnClick: boolean;
+  isTextInteractiveTool: boolean;
   readOnly: boolean;
   viewport: ViewportTransform;
   onSelect: () => void;
@@ -70,8 +72,10 @@ const EditableTextBox: React.FC<{
   tb,
   isEditing,
   isSelected,
+  isTextTool,
   canReEdit,
   allowSelectOnClick,
+  isTextInteractiveTool,
   readOnly,
   viewport,
   onSelect,
@@ -97,21 +101,26 @@ const EditableTextBox: React.FC<{
     moved: boolean;
   } | null>(null);
 
+  const isEditingActive = isEditing && isTextInteractiveTool && !readOnly;
+  const showMoveResize = !isEditingActive && isSelected && isTextInteractiveTool && !readOnly;
+  const isPointerInteractive =
+    !readOnly && isTextInteractiveTool && (isEditingActive || isSelected || allowSelectOnClick);
+
   // Keep innerHTML synced when not actively typing inside this box
   useEffect(() => {
     const el = editorRef.current;
     if (!el) return;
-    if (!isEditing) {
+    if (!isEditingActive) {
       const clean = sanitizeHtml(tb.htmlContent || '');
       if (el.innerHTML !== clean) {
         el.innerHTML = clean;
       }
     }
-  }, [tb.htmlContent, isEditing]);
+  }, [tb.htmlContent, isEditingActive]);
 
   // Immediately focus and place caret when entering edit mode
   useEffect(() => {
-    if (!isEditing) return;
+    if (!isEditingActive) return;
     const focusNow = () => {
       const el = editorRef.current;
       if (!el) return;
@@ -123,11 +132,11 @@ const EditableTextBox: React.FC<{
     focusNow();
     const raf = requestAnimationFrame(focusNow);
     return () => cancelAnimationFrame(raf);
-  }, [isEditing]);
+  }, [isEditingActive]);
 
   // Keep portaled formatting toolbar anchored above (or below near top edge) the editing text box
   useLayoutEffect(() => {
-    if (!isEditing || readOnly) {
+    if (!isEditingActive) {
       setToolbarPos(null);
       return;
     }
@@ -157,11 +166,11 @@ const EditableTextBox: React.FC<{
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', updateToolbarPosition);
     };
-  }, [isEditing, readOnly, tb.x, tb.y, tb.width, tb.height, viewport.x, viewport.y, viewport.scale]);
+  }, [isEditingActive, tb.x, tb.y, tb.width, tb.height, viewport.x, viewport.y, viewport.scale]);
 
   // Close editing cleanly ONLY when clicking outside this text box + its portaled formatting toolbar
   useEffect(() => {
-    if (!isEditing) return;
+    if (!isEditingActive) return;
     const handleOutsidePointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (
@@ -181,7 +190,7 @@ const EditableTextBox: React.FC<{
     return () => {
       document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
     };
-  }, [isEditing, onChange, onStopEdit]);
+  }, [isEditingActive, onChange, onStopEdit]);
 
   const syncEditorContent = (commitHistory: boolean) => {
     if (!editorRef.current) return;
@@ -216,11 +225,13 @@ const EditableTextBox: React.FC<{
     const d = dragRef.current;
     if (!d) return;
     e.stopPropagation();
-    const dx = (e.clientX - d.startX) / scale;
-    const dy = (e.clientY - d.startY) / scale;
-    if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) {
+    const screenDist = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
+    if (screenDist > 4) {
       d.moved = true;
     }
+    if (!d.moved) return;
+    const dx = (e.clientX - d.startX) / scale;
+    const dy = (e.clientY - d.startY) / scale;
     if (d.mode === 'move') {
       onChange({ x: d.origX + dx, y: d.origY + dy }, false);
     } else {
@@ -235,11 +246,13 @@ const EditableTextBox: React.FC<{
     dragRef.current = null;
     if (d.moved) {
       onChange({}, true);
+    } else if (d.mode === 'move' && isTextTool && canReEdit && !readOnly) {
+      // Single click on existing text with Text tool opens inline text editing directly
+      onSelect();
+      onStartEdit();
     }
   };
 
-  const showMoveResize = !isEditing && isSelected && !readOnly;
-  const isPointerInteractive = isEditing || isSelected || allowSelectOnClick;
   const invScale = 1 / Math.max(0.45, scale);
 
   return (
@@ -255,40 +268,42 @@ const EditableTextBox: React.FC<{
         transform: tb.rotation ? `rotate(${tb.rotation}rad)` : undefined,
         transformOrigin: 'center center',
         pointerEvents: isPointerInteractive ? 'auto' : 'none',
-        zIndex: isEditing ? 100 : isSelected ? 60 : tb.zIndex,
+        zIndex: isEditingActive ? 100 : isSelected ? 60 : tb.zIndex,
       }}
       onPointerDown={(e) => {
         if (!isPointerInteractive) return;
         e.stopPropagation();
-        if (isEditing) return;
-        if (!isSelected && allowSelectOnClick) {
+        if (isEditingActive) return;
+        if (!isTextTool && !isSelected && allowSelectOnClick) {
           onSelect();
         }
-        // In selected (move & resize) state, dragging directly on the text box moves it cleanly
+        // Track drag-to-move; on Text tool a click without drag opens text editing on pointerUp
         if (!readOnly && (isSelected || allowSelectOnClick)) {
           handleDragStart('move', e);
         }
       }}
-      onPointerMove={showMoveResize ? handleDragMove : undefined}
-      onPointerUp={showMoveResize ? handleDragEnd : undefined}
-      onPointerCancel={showMoveResize ? handleDragEnd : undefined}
+      onPointerMove={!isEditingActive && isPointerInteractive ? handleDragMove : undefined}
+      onPointerUp={!isEditingActive && isPointerInteractive ? handleDragEnd : undefined}
+      onPointerCancel={!isEditingActive && isPointerInteractive ? handleDragEnd : undefined}
       onDoubleClick={(e) => {
         if (readOnly || !canReEdit) return;
         e.stopPropagation();
         onStartEdit();
       }}
-      className={`rounded-md ${
-        isEditing
-          ? ''
+      className={`rounded-md transition-colors ${
+        isEditingActive
+          ? 'border border-dashed border-[#C8B48A]/75'
           : showMoveResize
             ? 'border border-dashed border-[#C8B48A]/85 cursor-move select-none'
             : allowSelectOnClick
-              ? 'hover:border hover:border-dashed hover:border-[#7F8C6A]/55'
+              ? `border border-transparent hover:border-dashed hover:border-[#C8B48A]/80 hover:bg-[#C8B48A]/[0.05] ${
+                  isTextTool ? 'cursor-text' : 'cursor-pointer'
+                } select-none`
               : ''
       }`}
     >
       {/* Floating Rich Text Formatting Toolbar portaled to body above Radial Tool Wheel & all panels */}
-      {isEditing && !readOnly && typeof document !== 'undefined' &&
+      {isEditingActive && typeof document !== 'undefined' &&
         createPortal(
           <div
             ref={toolbarRef}
@@ -512,7 +527,7 @@ const EditableTextBox: React.FC<{
       {/* Editable Content Area — clean cursor only while typing, Nunito Sans Regular default */}
       <div
         ref={editorRef}
-        contentEditable={isEditing && !readOnly}
+        contentEditable={isEditingActive}
         suppressContentEditableWarning
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -527,7 +542,7 @@ const EditableTextBox: React.FC<{
           onChange({ htmlContent: clean, plainText: el.innerText }, false);
         }}
         onBlur={() => {
-          if (isEditing && editorRef.current) {
+          if (isEditingActive && editorRef.current) {
             syncEditorContent(true);
           }
         }}
@@ -541,12 +556,18 @@ const EditableTextBox: React.FC<{
           minHeight: tb.height,
         }}
         className={`w-full px-1.5 py-1 rounded-md outline-none font-normal break-words [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ${
-          isEditing ? 'cursor-text' : showMoveResize ? 'cursor-move pointer-events-none' : ''
+          isEditingActive
+            ? 'cursor-text'
+            : showMoveResize
+              ? 'cursor-move pointer-events-none'
+              : allowSelectOnClick
+                ? 'pointer-events-none'
+                : ''
         }`}
       />
 
-      {/* Bottom-right resize handle — shown ONLY after typing finishes (move & resize mode) */}
-      {showMoveResize && (
+      {/* Bottom-right resize handle — shown in editing or move & resize mode */}
+      {(showMoveResize || isEditingActive) && (
         <div
           onPointerDown={(e) => handleDragStart('resize', e)}
           onPointerMove={handleDragMove}
@@ -574,8 +595,10 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
   onDuplicateTextBox,
   onDeleteTextBox,
 }) => {
-  const canReEdit = !readOnly;
-  const allowSelectOnClick = activeTool === 'select';
+  const isTextTool = activeTool === 'text';
+  const isTextInteractiveTool = activeTool === 'text' || activeTool === 'select' || activeTool === 'lasso';
+  const canReEdit = !readOnly && isTextInteractiveTool;
+  const allowSelectOnClick = activeTool === 'select' || activeTool === 'text';
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-10">
@@ -594,8 +617,10 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
             tb={tb}
             isEditing={editingTextId === tb.id}
             isSelected={selectedTextIds.has(tb.id)}
+            isTextTool={isTextTool}
             canReEdit={canReEdit}
             allowSelectOnClick={allowSelectOnClick}
+            isTextInteractiveTool={isTextInteractiveTool}
             readOnly={readOnly}
             viewport={viewport}
             onSelect={() => onSelectText(tb.id)}
