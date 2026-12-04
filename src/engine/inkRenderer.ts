@@ -50,9 +50,9 @@ export function computeStrokeBounds(points: StrokePoint[], pad = 6): BoundingBox
   };
 }
 
-export function isLightColor(hex: string): boolean {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6 && clean.length !== 3) return false;
+function parseHexRgb(hex: string): { r: number; g: number; b: number } | null {
+  const clean = hex.trim().replace('#', '');
+  if (clean.length !== 6 && clean.length !== 3) return null;
   const full =
     clean.length === 3
       ? clean
@@ -63,8 +63,47 @@ export function isLightColor(hex: string): boolean {
   const r = parseInt(full.slice(0, 2), 16);
   const g = parseInt(full.slice(2, 4), 16);
   const b = parseInt(full.slice(4, 6), 16);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+  return { r, g, b };
+}
+
+export function isLightColor(hex: string): boolean {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return false;
+  const lum = (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
   return lum > 0.55;
+}
+
+/**
+ * Ensure ink remains clearly visible when the canvas background color changes.
+ * Light/white inks automatically switch to crisp black on light canvases, and dark/black inks
+ * switch to crisp white on dark canvases, while preserving already-visible colored inks.
+ */
+export function adaptInkColorForCanvas(inkHex: string, canvasBgHex: string): string {
+  const ink = parseHexRgb(inkHex);
+  const bg = parseHexRgb(canvasBgHex);
+  if (!ink || !bg) return inkHex;
+
+  const inkLum = (0.299 * ink.r + 0.587 * ink.g + 0.114 * ink.b) / 255;
+  const bgLum = (0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b) / 255;
+  const inkSat = (Math.max(ink.r, ink.g, ink.b) - Math.min(ink.r, ink.g, ink.b)) / 255;
+  const rgbDist = Math.hypot(ink.r - bg.r, ink.g - bg.g, ink.b - bg.b);
+
+  const lightCanvas = bgLum > 0.55;
+  const isNeutral = inkSat < 0.25;
+
+  if (lightCanvas) {
+    // On a light/white canvas, flip light neutral inks (or inks nearly identical to canvas) to black
+    if ((isNeutral && inkLum > 0.62) || rgbDist < 52) {
+      return '#111111';
+    }
+  } else {
+    // On a dark/black canvas, flip dark neutral inks (or inks nearly identical to canvas) to white
+    if ((isNeutral && inkLum < 0.38) || rgbDist < 52) {
+      return '#FFFFFF';
+    }
+  }
+  return inkHex;
 }
 
 // Deterministic pseudo-random for pencil grain texture (zero flicker)
@@ -979,8 +1018,9 @@ export function drawPaperBackground(
   const startY = Math.floor(minY / spacing) * spacing;
 
   if (page.paperStyle === 'dot' && viewport.scale >= 0.25) {
-    const dotR = Math.max(0.85, 1.2 / Math.sqrt(viewport.scale));
-    const tile = getDotTileCanvas(spacing, dotR, patternColor);
+    const dotColor = lightPaper ? 'rgba(30, 59, 47, 0.25)' : 'rgba(245, 240, 230, 0.19)';
+    const dotR = Math.max(0.95, 1.35 / Math.sqrt(viewport.scale));
+    const tile = getDotTileCanvas(spacing, dotR, dotColor);
     const pat = tile ? ctx.createPattern(tile, 'repeat') : null;
     if (pat) {
       if (typeof DOMMatrix !== 'undefined' && pat.setTransform) {
@@ -989,7 +1029,7 @@ export function drawPaperBackground(
       ctx.fillStyle = pat;
       ctx.fillRect(startX - spacing, startY - spacing, maxX - startX + spacing * 2, maxY - startY + spacing * 2);
     } else {
-      ctx.fillStyle = patternColor;
+      ctx.fillStyle = dotColor;
       ctx.beginPath();
       for (let x = startX; x <= maxX; x += spacing) {
         for (let y = startY; y <= maxY; y += spacing) {
@@ -1013,15 +1053,15 @@ export function drawPaperBackground(
     }
     ctx.stroke();
   } else if (page.paperStyle === 'graph' && viewport.scale >= 0.2) {
-    // Engineering graph paper: fine minor sub-grid + accented 5x5 major lines
+    // Engineering graph paper: whisper-soft minor sub-grid + delicate 5x5 major lines on light backgrounds
     const minor = PAPER_GRAPH_SPACING;
     const major = minor * 5;
     const gx0 = Math.floor(minX / minor) * minor;
     const gy0 = Math.floor(minY / minor) * minor;
 
-    if (viewport.scale >= 0.45) {
-      ctx.strokeStyle = lightPaper ? 'rgba(30, 59, 47, 0.075)' : 'rgba(245, 240, 230, 0.055)';
-      ctx.lineWidth = 0.65 / viewport.scale;
+    if (viewport.scale >= 0.35) {
+      ctx.strokeStyle = lightPaper ? 'rgba(52, 84, 108, 0.115)' : 'rgba(245, 240, 230, 0.095)';
+      ctx.lineWidth = 0.72 / viewport.scale;
       ctx.beginPath();
       for (let x = gx0; x <= maxX; x += minor) {
         if (Math.round(x / minor) % 5 === 0) continue;
@@ -1038,8 +1078,8 @@ export function drawPaperBackground(
 
     const mx0 = Math.floor(minX / major) * major;
     const my0 = Math.floor(minY / major) * major;
-    ctx.strokeStyle = strongPatternColor;
-    ctx.lineWidth = 1.0 / viewport.scale;
+    ctx.strokeStyle = lightPaper ? 'rgba(52, 84, 108, 0.21)' : 'rgba(200, 180, 138, 0.20)';
+    ctx.lineWidth = 0.95 / viewport.scale;
     ctx.beginPath();
     for (let x = mx0; x <= maxX; x += major) {
       ctx.moveTo(x, minY);

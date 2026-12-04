@@ -12,7 +12,7 @@ import {
 } from './lib/localStore';
 import { matchShortcut } from './lib/shortcuts';
 import { PageHistoryManager } from './engine/history';
-import { computeStrokeBounds } from './engine/inkRenderer';
+import { adaptInkColorForCanvas, computeStrokeBounds } from './engine/inkRenderer';
 import {
   exportNotebookAsPDF,
   exportNotebookBackup,
@@ -1258,7 +1258,7 @@ export default function App() {
       pageMode: 'infinite',
       pageSize: 'A4',
       orientation: 'portrait',
-      paperStyle: 'ruled',
+      paperStyle: 'blank',
       backgroundColor: prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6',
       templateId: 'none',
       createdAt: now,
@@ -1344,7 +1344,7 @@ export default function App() {
       pageMode: 'infinite',
       pageSize: 'A4',
       orientation: 'portrait',
-      paperStyle: 'ruled',
+      paperStyle: 'blank',
       backgroundColor: prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6',
       templateId: 'none',
       lastViewport: { x: 0, y: 0, scale: 1 },
@@ -1550,7 +1550,7 @@ export default function App() {
       pageMode: 'infinite',
       pageSize: 'A4',
       orientation: 'portrait',
-      paperStyle: activePage?.paperStyle || 'ruled',
+      paperStyle: 'blank',
       backgroundColor: activePage?.backgroundColor || (prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6'),
       templateId: 'none',
       createdAt: now,
@@ -1638,23 +1638,71 @@ export default function App() {
     });
     const updated: PageMeta = { ...activePage, ...patch, updatedAt: Date.now() };
     setPages((prev) => prev.map((p) => (p.id === activePage.id ? updated : p)));
+
+    // When canvas background changes, ensure active ink and any low-contrast strokes/shapes/text stay clearly visible
+    if (
+      patch.backgroundColor &&
+      patch.backgroundColor.toLowerCase() !== activePage.backgroundColor.toLowerCase()
+    ) {
+      const nextBg = patch.backgroundColor;
+      setColor((prevColor) => adaptInkColorForCanvas(prevColor, nextBg));
+
+      let contentChanged = false;
+      const nextStrokes = activeContent.strokes.map((st) => {
+        if (st.tool === 'highlighter') return st;
+        const nextCol = adaptInkColorForCanvas(st.color, nextBg);
+        if (nextCol === st.color) return st;
+        contentChanged = true;
+        return { ...st, color: nextCol };
+      });
+      const nextShapes = activeContent.shapes.map((sh) => {
+        const nextCol = adaptInkColorForCanvas(sh.strokeColor, nextBg);
+        if (nextCol === sh.strokeColor) return sh;
+        contentChanged = true;
+        return { ...sh, strokeColor: nextCol };
+      });
+      const nextTextBoxes = activeContent.textBoxes.map((tb) => {
+        const nextCol = adaptInkColorForCanvas(tb.color, nextBg);
+        if (nextCol === tb.color) return tb;
+        contentChanged = true;
+        return { ...tb, color: nextCol };
+      });
+
+      if (contentChanged) {
+        const adaptedContent: PageContentData = {
+          ...activeContent,
+          strokes: nextStrokes,
+          shapes: nextShapes,
+          textBoxes: nextTextBoxes,
+        };
+        setContentsCache((prev) => ({ ...prev, [activePage.id]: adaptedContent }));
+        persistPageContentLocal(adaptedContent, true);
+      }
+    }
+
     setHistoryTick((t) => t + 1);
   };
+
+  // Ensure active pen color stays visible when switching between light and dark pages
+  useEffect(() => {
+    if (!activePage?.backgroundColor) return;
+    setColor((prevColor) => adaptInkColorForCanvas(prevColor, activePage.backgroundColor));
+  }, [activePage?.id, activePage?.backgroundColor]);
 
   const handleToggleTheme = () => {
     const nextTheme = prefs.theme === 'dark' ? 'light' : 'dark';
     setPrefs((prev) => ({ ...prev, theme: nextTheme }));
     // Smoothly adapt default ink & default paper contrast when flipping Light/Dark mode
     if (nextTheme === 'light') {
-      if (['#F5F0E6', '#F5F4EE', '#F1F5F9'].includes(color.toUpperCase())) {
-        setColor('#1A2420');
+      if (['#F5F0E6', '#F5F4EE', '#F1F5F9', '#FFFFFF'].includes(color.toUpperCase())) {
+        setColor('#111111');
       }
       if (activePage && ['#1A221F', '#141918', '#121716', '#1C2126', '#13171D', '#0E1117'].includes(activePage.backgroundColor.toUpperCase())) {
         handleUpdatePaper({ backgroundColor: '#F5F0E6' });
       }
     } else {
-      if (['#1A2420', '#0F172A', '#0F1115'].includes(color.toUpperCase())) {
-        setColor('#F5F0E6');
+      if (['#1A2420', '#0F172A', '#0F1115', '#111111', '#000000'].includes(color.toUpperCase())) {
+        setColor('#FFFFFF');
       }
       if (activePage && ['#F5F0E6', '#FFFFFF', '#FAF8F5', '#F4F6F9'].includes(activePage.backgroundColor.toUpperCase())) {
         handleUpdatePaper({ backgroundColor: '#1A221F' });
@@ -2057,7 +2105,7 @@ export default function App() {
           });
         }}
         onFitToContent={fitToContent}
-        onOpenSearch={() => setOpenModal('search')}
+        onCreatePage={() => handleCreatePage()}
         onOpenExport={() => setOpenModal('export')}
         onOpenDrawingSettings={() => setOpenModal('drawing')}
         onOpenShortcuts={() => setOpenModal('shortcuts')}

@@ -6,6 +6,7 @@ import {
   Coffee,
   Copy,
   Download,
+  FilePlus2,
   Grid3X3,
   Image as ImageIcon,
   Keyboard,
@@ -16,7 +17,6 @@ import {
   Menu,
   Moon,
   RefreshCw,
-  Search,
   Settings,
   Shapes,
   Sliders,
@@ -132,7 +132,7 @@ interface MinimalTopBarProps {
   onZoomReset: () => void;
   onToggleZoomLock: () => void;
   onFitToContent: () => void;
-  onOpenSearch: () => void;
+  onCreatePage: () => void;
   onOpenExport: () => void;
   onOpenDrawingSettings: () => void;
   onOpenShortcuts: () => void;
@@ -171,7 +171,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
   onZoomReset,
   onToggleZoomLock,
   onFitToContent,
-  onOpenSearch,
+  onCreatePage,
   onOpenExport,
   onOpenDrawingSettings,
   onOpenShortcuts,
@@ -631,14 +631,15 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
           <ImageIcon className="w-3.5 h-3.5" />
         </button>
 
-        {/* Search */}
+        {/* New Page */}
         <button
           type="button"
-          onClick={onOpenSearch}
-          title="Search notes (Ctrl+K)"
+          onClick={onCreatePage}
+          title="New page"
+          aria-label="New page"
           className="p-1.5 rounded-md text-[#546259] dark:text-[#B8C2BB] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
         >
-          <Search className="w-3.5 h-3.5" />
+          <FilePlus2 className="w-3.5 h-3.5" />
         </button>
       </div>
 

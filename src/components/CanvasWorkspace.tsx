@@ -1392,16 +1392,21 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       holdAnchorRef.current = { x: world.x, y: world.y };
       lastInkScreenPosRef.current = { x: e.clientX, y: e.clientY, t: now };
 
-      // Only use real hardware stylus pressure when enabled AND actual pen input is detected.
-      // Never synthesize fake pressure on mouse or non-pressure devices.
+      // Use real hardware stylus pressure when enabled AND stylus/varying hardware pressure is present.
+      // Never synthesize fake pressure on a standard mouse (mouse always reports 0.5).
+      const hasVaryingPressure = e.pressure > 0 && Math.abs(e.pressure - 0.5) > 0.015;
       const useHardwarePressure =
         pressureSensitivityEnabled &&
         effectiveTool !== 'highlighter' &&
-        e.pointerType === 'pen';
+        (e.pointerType === 'pen' || hasVaryingPressure);
       activeStrokeUsesPenPressureRef.current = useHardwarePressure;
 
       const pressure =
         useHardwarePressure && e.pressure > 0 ? Math.max(0.02, Math.min(1, e.pressure)) : 0.5;
+      const downTs =
+        typeof e.nativeEvent.timeStamp === 'number' && e.nativeEvent.timeStamp > 0
+          ? e.nativeEvent.timeStamp
+          : now;
 
       const pt: StrokePoint = {
         x: world.x,
@@ -1409,10 +1414,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         p: pressure,
         tx: e.tiltX || 0,
         ty: e.tiltY || 0,
-        t: Date.now(),
+        t: downTs,
       };
 
-      const stabilizer = new RealtimeStrokeStabilizer(smoothness, useHardwarePressure);
+      const stabilizer = new RealtimeStrokeStabilizer(
+        smoothness,
+        useHardwarePressure,
+        viewportRef.current.scale
+      );
       stabilizerRef.current = stabilizer;
       const initialPoints = stabilizer.begin(pt);
       const newStrokeId = `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1700,109 +1709,62 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       return;
     }
 
-    // 7. Active Ink Stroke (Real-time 0-100% Stabilization + Windows Ink Coalesced & Predicted Capture + Hold-to-Snap)
+    // 7. Active Ink Stroke (Real-time 0-100% Stabilization + Coalesced High-Res Capture + Hold-to-Snap)
     if (activeStrokeRef.current && stabilizerRef.current) {
       const stroke = activeStrokeRef.current;
       const stabilizer = stabilizerRef.current;
-      const useHardwarePressure = activeStrokeUsesPenPressureRef.current;
+      let useHardwarePressure = activeStrokeUsesPenPressureRef.current;
       const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
-      const baseTs = Date.now();
+      const fallbackTs =
+        typeof e.nativeEvent.timeStamp === 'number' && e.nativeEvent.timeStamp > 0
+          ? e.nativeEvent.timeStamp
+          : now;
+      const parentIsPen = e.pointerType === 'pen';
+      const parentPressure = e.pressure > 0 ? Math.max(0.02, Math.min(1, e.pressure)) : 0;
 
       for (let idx = 0; idx < coalesced.length; idx++) {
         const ce = coalesced[idx];
         const w = screenToWorld(ce.clientX, ce.clientY);
-        const pVal =
-          useHardwarePressure && ce.pointerType === 'pen' && ce.pressure > 0
+        const ceIsPen = ce.pointerType === 'pen' || parentIsPen;
+        const rawP =
+          ce.pressure > 0
             ? Math.max(0.02, Math.min(1, ce.pressure))
-            : 0.5;
+            : parentPressure;
+
+        // Dynamically enable pressure mid-stroke if tablet driver starts reporting varying pressure after pointerdown
+        if (
+          !useHardwarePressure &&
+          pressureSensitivityEnabled &&
+          stroke.tool !== 'highlighter' &&
+          (ceIsPen || (rawP > 0 && Math.abs(rawP - 0.5) > 0.015))
+        ) {
+          useHardwarePressure = true;
+          activeStrokeUsesPenPressureRef.current = true;
+          stroke.pressureEnabled = true;
+          stroke.pressureSensitivity = 1;
+          stabilizer.enablePressure();
+        }
+
+        const lastP = stroke.points[stroke.points.length - 1]?.p ?? 0.5;
+        const pVal = useHardwarePressure ? (rawP > 0 ? rawP : lastP) : 0.5;
         const sampleTime =
           typeof ce.timeStamp === 'number' && ce.timeStamp > 0
-            ? Math.round(ce.timeStamp)
-            : baseTs + idx;
+            ? ce.timeStamp
+            : fallbackTs + idx * 0.5;
         stroke.points = stabilizer.addPoint({
           x: w.x,
           y: w.y,
           p: pVal,
-          tx: ce.tiltX || 0,
-          ty: ce.tiltY || 0,
+          tx: ce.tiltX || e.tiltX || 0,
+          ty: ce.tiltY || e.tiltY || 0,
           t: sampleTime,
         });
       }
 
-      // Measure instantaneous screen-space pointer velocity.
-      // Slow writing needs rock-solid tip rendering without OS delegated trail overlap or erratic prediction.
-      const prevInkPos = lastInkScreenPosRef.current;
-      const moveScreenDx = prevInkPos ? e.clientX - prevInkPos.x : 0;
-      const moveScreenDy = prevInkPos ? e.clientY - prevInkPos.y : 0;
-      const moveScreenDist = Math.hypot(moveScreenDx, moveScreenDy);
-      const moveDtMs = prevInkPos ? Math.max(1, now - prevInkPos.t) : 16;
-      const screenSpeedPxPerSec = (moveScreenDist / moveDtMs) * 1000;
       lastInkScreenPosRef.current = { x: e.clientX, y: e.clientY, t: now };
-
-      // Windows Ink: feed OS-composited Delegated Ink Trail ONLY during genuinely fast sweeps.
-      // At slow writing speeds, the OS fixed-diameter hardware trail flashes on top of the canvas tip every frame!
+      // Keep live stroke strictly locked to stabilized ink (no unfiltered linear prediction tip jitter)
+      predictedPointsRef.current = [];
       const strokeSmoothness = stroke.smoothness ?? 0;
-      if (
-        inkPresenterRef.current &&
-        stroke.tool !== 'highlighter' &&
-        strokeSmoothness < 100 &&
-        !snappedShapePreviewRef.current &&
-        moveScreenDist >= 6 &&
-        screenSpeedPxPerSec >= 340
-      ) {
-        try {
-          inkPresenterRef.current.updateInkTrailStartPoint(e.nativeEvent, {
-            color: stroke.color,
-            diameter: Math.max(1.5, stroke.size * viewportRef.current.scale),
-          });
-        } catch {
-          // ignore unsupported color/pointer edge cases
-        }
-      }
-
-      // Capture transient predicted stylus points ONLY during fast, coherent movement
-      // (during slow writing, OS linear extrapolation jitters back & forth and flickers the pen tip!)
-      const isFastCoherentMotion = moveScreenDist >= 5 && screenSpeedPxPerSec >= 280;
-      const predictedEvts =
-        isFastCoherentMotion && strokeSmoothness > 0 && strokeSmoothness < 100
-          ? (
-              e.nativeEvent as PointerEvent & { getPredictedEvents?: () => PointerEvent[] }
-            ).getPredictedEvents?.()
-          : undefined;
-      if (predictedEvts && predictedEvts.length > 0 && !snappedShapePreviewRef.current) {
-        const lastPt = stroke.points[stroke.points.length - 1];
-        const scale = Math.max(0.1, viewportRef.current.scale);
-        const minPredWorld = 1.8 / scale;
-        const maxPredWorld = 18 / scale;
-        const moveUnitX = moveScreenDist > 0 ? moveScreenDx / moveScreenDist : 0;
-        const moveUnitY = moveScreenDist > 0 ? moveScreenDy / moveScreenDist : 0;
-        const filteredPred: StrokePoint[] = [];
-
-        for (const pe of predictedEvts.slice(0, 2)) {
-          const pw = screenToWorld(pe.clientX, pe.clientY);
-          const pdx = pw.x - lastPt.x;
-          const pdy = pw.y - lastPt.y;
-          const pDist = Math.hypot(pdx, pdy);
-          if (pDist < minPredWorld || pDist > maxPredWorld) continue;
-          // Ensure predicted point continues forward rather than oscillating backward/sideways
-          const dot = (pdx / pDist) * moveUnitX + (pdy / pDist) * moveUnitY;
-          if (dot < 0.45) continue;
-          filteredPred.push({
-            x: pw.x,
-            y: pw.y,
-            p:
-              useHardwarePressure && pe.pointerType === 'pen' && pe.pressure > 0
-                ? Math.max(0.02, Math.min(1, pe.pressure))
-                : lastPt.p,
-            tx: pe.tiltX || lastPt.tx,
-            ty: pe.tiltY || lastPt.ty,
-            t: Date.now(),
-          });
-        }
-        predictedPointsRef.current = filteredPred;
-      } else {
-        predictedPointsRef.current = [];
-      }
 
       // Always-ON Hold-to-Snap shape recognition (disabled in 100% straight-line mode)
       if (strokeSmoothness < 100) {
@@ -1939,8 +1901,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       if (stabilizer) {
         const upWorld = screenToWorld(e.clientX, e.clientY);
         const lastP = stroke.points[stroke.points.length - 1]?.p ?? 0.5;
+        const upTs =
+          typeof e.nativeEvent.timeStamp === 'number' && e.nativeEvent.timeStamp > 0
+            ? e.nativeEvent.timeStamp
+            : performance.now();
         const upPressure =
-          useHardwarePressure && e.pointerType === 'pen' && e.pressure > 0
+          useHardwarePressure && e.pressure > 0
             ? Math.max(0.02, Math.min(1, e.pressure))
             : useHardwarePressure
               ? lastP
@@ -1951,7 +1917,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
           p: upPressure,
           tx: e.tiltX || 0,
           ty: e.tiltY || 0,
-          t: Date.now(),
+          t: upTs,
         });
         stroke.points = finalized.points;
         // Preserve untouched raw input separately for non-destructive editing/recovery
