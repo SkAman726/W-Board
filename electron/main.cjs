@@ -13,6 +13,8 @@ const userDataDir = app.getPath('userData');
 const gpuFlagPath = path.join(userDataDir, 'software-render.flag');
 const forceSoftware = process.argv.includes('--software-render') || fs.existsSync(gpuFlagPath);
 
+app.commandLine.appendSwitch('touch-events', 'enabled');
+
 if (forceSoftware) {
   app.disableHardwareAcceleration();
 } else {

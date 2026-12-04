@@ -1,19 +1,11 @@
 {
-  "version": "1.3.7",
-  "title": "W Board 1.3.7",
+  "version": "1.3.8",
+  "title": "W Board 1.3.8",
   "summary": "Real-time live stroke smoothness, automatic ink contrast on canvas color changes, blank default pages, and smoother handwriting stability.",
   "features": [
-    "Real-time stroke smoothness that applies instantly while writing with no post-stroke jump",
-    "Automatic ink contrast adjustment when changing canvas background color (black ink on light canvases, white ink on dark canvases)",
-    "New pages and notes now open with a blank canvas by default instead of lined paper",
-    "Replaced the top bar Search button with a quick New Page button",
-    "Single-click inline editing and hover outline box for existing text using the Text tool"
+
   ],
   "fixes": [
-    "Fixed text boxes being selected or edited with the Pen tool instead of the Text tool",
-    "Reduced remaining handwriting micro-jitter with high-resolution timestamp alignment and zoom-aware stabilization",
-    "Fixed hardware stylus pressure dropping on coalesced pointer events in local desktop builds",
-    "Softened Graph paper opacity on light backgrounds while keeping minor mm grid lines clearly visible",
-    "Increased Dotted paper dot visibility on both light and dark/black backgrounds"
+    "Pressure Sensitivity"
   ]
 }

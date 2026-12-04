@@ -1714,22 +1714,30 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       const stroke = activeStrokeRef.current;
       const stabilizer = stabilizerRef.current;
       let useHardwarePressure = activeStrokeUsesPenPressureRef.current;
-      const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
+      const rawCoalesced = e.nativeEvent.getCoalescedEvents?.();
+      const coalesced =
+        rawCoalesced && rawCoalesced.length > 0 ? rawCoalesced : [e.nativeEvent];
       const fallbackTs =
         typeof e.nativeEvent.timeStamp === 'number' && e.nativeEvent.timeStamp > 0
           ? e.nativeEvent.timeStamp
           : now;
       const parentIsPen = e.pointerType === 'pen';
       const parentPressure = e.pressure > 0 ? Math.max(0.02, Math.min(1, e.pressure)) : 0;
+      const parentHasRealPressure =
+        parentPressure > 0 && Math.abs(parentPressure - 0.5) > 0.005;
 
       for (let idx = 0; idx < coalesced.length; idx++) {
         const ce = coalesced[idx];
         const w = screenToWorld(ce.clientX, ce.clientY);
         const ceIsPen = ce.pointerType === 'pen' || parentIsPen;
-        const rawP =
-          ce.pressure > 0
-            ? Math.max(0.02, Math.min(1, ce.pressure))
-            : parentPressure;
+        const ceHasRealPressure = ce.pressure > 0 && Math.abs(ce.pressure - 0.5) > 0.005;
+        const rawP = ceHasRealPressure
+          ? Math.max(0.02, Math.min(1, ce.pressure))
+          : parentHasRealPressure
+            ? parentPressure
+            : ce.pressure > 0
+              ? Math.max(0.02, Math.min(1, ce.pressure))
+              : parentPressure;
 
         // Dynamically enable pressure mid-stroke if tablet driver starts reporting varying pressure after pointerdown
         if (
