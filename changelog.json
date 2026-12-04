@@ -1,6 +1,6 @@
 {
-  "version": "1.3.6",
-  "title": "W Board 1.3.6",
+  "version": "1.3.7",
+  "title": "W Board 1.3.7",
   "summary": "Real-time live stroke smoothness, automatic ink contrast on canvas color changes, blank default pages, and smoother handwriting stability.",
   "features": [
     "Real-time stroke smoothness that applies instantly while writing with no post-stroke jump",
