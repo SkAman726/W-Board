@@ -145,7 +145,7 @@ const NoteThumbnail: React.FC<{
 
       // 4. Shapes
       for (const sh of content.shapes) {
-        drawShape(ctx, sh);
+        drawShape(ctx, sh, page.backgroundColor);
       }
 
       // 5. Text boxes

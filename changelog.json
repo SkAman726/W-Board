@@ -1,11 +1,15 @@
 {
-  "version": "1.3.8",
-  "title": "W Board 1.3.8",
-  "summary": "Real-time live stroke smoothness, automatic ink contrast on canvas color changes, blank default pages, and smoother handwriting stability.",
+  "version": "1.4.0",
+  "title": "W Board 1.4.0",
+  "summary": "Added shape hatching, dotted and dashed pen ink, laser pointer, refined graph opacity, and smoother pen feel.",
   "features": [
-
+    "Diagonal hatch and cross-hatch fill styles for shapes with thin, low-opacity organic lines and high-contrast red default color",
+    "Dotted and dashed stroke styles for the Pen tool",
+    "Laser pointer tool with a glowing tapered comet trail and smooth fade-out"
   ],
   "fixes": [
-    "Pressure Sensitivity"
+    "Refined pen smoothness and real-time stabilization for crisp handwriting corners and fluid curves",
+    "Fixed dot and dash vibration/shifting while actively drawing dotted or dashed ink",
+    "Lowered and balanced graph paper grid opacity for clearer readability on light and dark backgrounds"
   ]
 }

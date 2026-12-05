@@ -17,7 +17,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { CanvasToolType, PenPreset } from '../types';
+import type { CanvasToolType, PenPreset, PenStrokeStyle } from '../types';
 
 const WHEEL_POS_STORAGE_KEY = 'skribble_wheel_pos_v1';
 const WHEEL_SIZE = 220;
@@ -167,6 +167,7 @@ interface WheelSlot {
 
 interface RadialToolWheelProps {
   activeTool: CanvasToolType;
+  penStrokeStyle: PenStrokeStyle;
   activePresetId: string | null;
   penPresets: PenPreset[];
   color: string;
@@ -183,6 +184,7 @@ interface RadialToolWheelProps {
   favoriteColors: string[];
   customColors: string[];
   onSelectTool: (tool: CanvasToolType) => void;
+  onChangePenStrokeStyle: (style: PenStrokeStyle) => void;
   onSelectPreset: (preset: PenPreset) => void;
   onChangeColor: (hex: string) => void;
   onChangeSize: (val: number) => void;
@@ -503,7 +505,8 @@ const WidthStrokePreview: React.FC<{
   color: string;
   opacity: number;
   activeTool: CanvasToolType;
-}> = ({ isEraser, eraserMode, size, eraserSize, color, opacity, activeTool }) => {
+  penStrokeStyle?: PenStrokeStyle;
+}> = ({ isEraser, eraserMode, size, eraserSize, color, opacity, activeTool, penStrokeStyle = 'solid' }) => {
   const isLightStroke = (() => {
     const clean = color.replace('#', '');
     if (clean.length !== 6) return false;
@@ -531,24 +534,48 @@ const WidthStrokePreview: React.FC<{
     );
   }
 
+  const isLaser = activeTool === 'laser';
+  const strokeW = Math.max(0.5, size);
+  const dashArray =
+    activeTool === 'pen' && penStrokeStyle === 'dotted'
+      ? `0.01 ${Math.max(4.5, strokeW * 2.25)}`
+      : activeTool === 'pen' && penStrokeStyle === 'dashed'
+        ? `${Math.max(8, strokeW * 3.1)} ${Math.max(6, strokeW * 2.1)}`
+        : undefined;
+
   return (
     <div
       className={`h-14 w-full rounded-xl border flex items-center justify-center overflow-hidden relative ${
-        isLightStroke
+        isLightStroke || isLaser
           ? 'bg-[#141918] border-[#2E3C37]'
           : 'bg-[#F5F0E6] dark:bg-[#24312C] border-[#DFD7C5] dark:border-[#32423D]'
       }`}
     >
       <svg viewBox="0 0 200 56" className="w-full h-full" aria-hidden="true">
-        <path
-          d="M 20 34 C 58 10, 96 46, 134 26 C 154 16, 168 24, 180 28"
-          fill="none"
-          stroke={color}
-          strokeOpacity={opacity}
-          strokeWidth={Math.max(0.5, size)}
-          strokeLinecap={activeTool === 'highlighter' ? 'butt' : 'round'}
-          strokeLinejoin="round"
-        />
+        {isLaser ? (
+          (() => {
+            const headR = Math.min(8.5, Math.max(2.6, strokeW * 0.55));
+            const laserStrokeColor = color || '#EF4444';
+            return (
+              <path
+                d={`M 22 36 C 62 35, 96 42, 134 25 C 154 16, 168 ${22 - headR * 0.45}, 178 ${26 - headR} A ${headR} ${headR} 0 1 1 178 ${26 + headR} C 166 ${25 + headR * 0.7}, 152 ${21 + headR * 0.4}, 134 ${28 + headR * 0.45} C 96 45, 62 37, 22 36 Z`}
+                fill={laserStrokeColor}
+                style={{ filter: `drop-shadow(0 0 ${Math.max(2.5, headR * 0.7)}px ${laserStrokeColor})` }}
+              />
+            );
+          })()
+        ) : (
+          <path
+            d="M 20 34 C 58 10, 96 46, 134 26 C 154 16, 168 24, 180 28"
+            fill="none"
+            stroke={color}
+            strokeOpacity={opacity}
+            strokeWidth={strokeW}
+            strokeDasharray={dashArray}
+            strokeLinecap={activeTool === 'highlighter' ? 'butt' : 'round'}
+            strokeLinejoin="round"
+          />
+        )}
       </svg>
     </div>
   );
@@ -556,6 +583,7 @@ const WidthStrokePreview: React.FC<{
 
 export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   activeTool,
+  penStrokeStyle,
   penPresets,
   color,
   size,
@@ -568,6 +596,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   canUndo,
   canRedo,
   onSelectTool,
+  onChangePenStrokeStyle,
   onChangeColor,
   onChangeSize,
   onChangeOpacity,
@@ -1208,6 +1237,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   color={color}
                   opacity={opacity}
                   activeTool={activeTool}
+                  penStrokeStyle={penStrokeStyle}
                 />
                 {isEraserActive ? (
                   <input
@@ -1368,6 +1398,81 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   </>
                 ) : (
                   <>
+                    {(activeTool === 'pen' || activeTool === 'laser') && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-medium uppercase tracking-wider text-[#6B7870] dark:text-[#8E9B93]">
+                          Pen Type
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectTool('pen');
+                              onChangePenStrokeStyle('solid');
+                            }}
+                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                              activeTool === 'pen' && penStrokeStyle === 'solid'
+                                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                                : 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#45534B] dark:text-[#D5DCD6] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
+                            }`}
+                          >
+                            <svg viewBox="0 0 22 10" className="w-5 h-2.5 shrink-0" aria-hidden="true">
+                              <line x1="2" y1="5" x2="20" y2="5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                            </svg>
+                            <span>Pen</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectTool('pen');
+                              onChangePenStrokeStyle('dotted');
+                            }}
+                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                              activeTool === 'pen' && penStrokeStyle === 'dotted'
+                                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                                : 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#45534B] dark:text-[#D5DCD6] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
+                            }`}
+                          >
+                            <svg viewBox="0 0 22 10" className="w-5 h-2.5 shrink-0" aria-hidden="true">
+                              <line x1="3" y1="5" x2="19" y2="5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="0.1 4.6" />
+                            </svg>
+                            <span>Dotted</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectTool('pen');
+                              onChangePenStrokeStyle('dashed');
+                            }}
+                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                              activeTool === 'pen' && penStrokeStyle === 'dashed'
+                                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                                : 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#45534B] dark:text-[#D5DCD6] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
+                            }`}
+                          >
+                            <svg viewBox="0 0 22 10" className="w-5 h-2.5 shrink-0" aria-hidden="true">
+                              <line x1="2" y1="5" x2="20" y2="5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeDasharray="5 3.8" />
+                            </svg>
+                            <span>Dashed</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectTool('laser');
+                            }}
+                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                              activeTool === 'laser'
+                                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
+                                : 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#45534B] dark:text-[#D5DCD6] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
+                            }`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#EF4444]" />
+                            <span>Laser</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="space-y-2">
                       <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
                         <span>Width</span>
@@ -1387,6 +1492,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         color={color}
                         opacity={opacity}
                         activeTool={activeTool}
+                        penStrokeStyle={penStrokeStyle}
                       />
                       <input
                         type="range"
@@ -1483,8 +1589,10 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
             const midA = (sA + eA) / 2;
             const iconRadius = slot.sizeLabel ? rIn + 17.5 : (rIn + rOut) / 2;
             const iconPt = polarToCartesian(cx, cy, iconRadius, midA);
+            const isPenSlot = slot.id === 'slot-pen';
             const isActive =
               activeTool === slot.tool ||
+              (isPenSlot && activeTool === 'laser') ||
               (slot.id === 'slot-eraser' && isEraserActive) ||
               (slot.tool === 'lasso' && activeTool === 'select');
 
@@ -1493,6 +1601,15 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                 key={slot.id}
                 className="cursor-pointer group"
                 onClick={() => {
+                  if (isPenSlot) {
+                    if (!isActive) {
+                      onSelectTool('pen');
+                      setActivePopover('all');
+                    } else {
+                      setActivePopover((v) => (v === 'all' ? null : 'all'));
+                    }
+                    return;
+                  }
                   if (isActive) {
                     setActivePopover((v) => (v === 'all' ? null : 'all'));
                   } else {
@@ -1534,9 +1651,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   height={17}
                   className="pointer-events-none overflow-visible"
                 >
-                  <div className="w-full h-full flex items-center justify-center">
+                  <div className="w-full h-full flex items-center justify-center relative">
                     {(() => {
-                      const Icon = slot.id === 'slot-eraser' ? Eraser : toolIconFor(slot.tool);
+                      const Icon =
+                        slot.id === 'slot-eraser'
+                          ? Eraser
+                          : isPenSlot && activeTool === 'laser'
+                            ? Sparkles
+                            : toolIconFor(slot.tool);
                       return (
                         <Icon
                           className={`w-4 h-4 ${
@@ -1547,9 +1669,27 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         />
                       );
                     })()}
+                    {isPenSlot && activeTool === 'pen' && penStrokeStyle !== 'solid' && (
+                      <span
+                        className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-3.5 border-b-[1.5px] border-[#141918]"
+                        style={{
+                          borderBottomStyle: penStrokeStyle === 'dotted' ? 'dotted' : 'dashed',
+                        }}
+                      />
+                    )}
                   </div>
                 </foreignObject>
-                <title>{slot.label}</title>
+                <title>
+                  {isPenSlot
+                    ? activeTool === 'laser'
+                      ? 'Laser Pen'
+                      : penStrokeStyle === 'dotted'
+                        ? 'Dotted Pen'
+                        : penStrokeStyle === 'dashed'
+                          ? 'Dashed Pen'
+                          : 'Pen (Solid / Dotted / Dashed / Laser)'
+                    : slot.label}
+                </title>
               </g>
             );
           })}

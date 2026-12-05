@@ -209,16 +209,41 @@ function dedupeRenderPoints(pts: StrokePoint[], minSpacing: number): StrokePoint
   return out;
 }
 
+// Strictly forward-only deduplication for dotted/dashed strokes: never mutates or shifts
+// any previously emitted vertex, keeping cumulative path arc length 100% frozen behind the pen tip.
+function dedupeAppendOnlyPoints(pts: StrokePoint[], minSpacing = 0.25): StrokePoint[] {
+  if (pts.length <= 2) return pts;
+  const minSq = minSpacing * minSpacing;
+  const out: StrokePoint[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = out[out.length - 1];
+    const curr = pts[i];
+    const dx = curr.x - prev.x;
+    const dy = curr.y - prev.y;
+    if (dx * dx + dy * dy >= minSq) {
+      out.push(curr);
+    }
+  }
+  return out;
+}
+
 // Eliminate 1px integer pointer-quantization staircasing at 100% zoom while preserving
 // exact handwriting geometry: merges sub-threshold pixel steps and applies a strictly
 // clamped sub-pixel fairing pass (max displacement <= ~0.75 world px) so edges at 100%
 // zoom render as clean and smooth as strokes drawn at 500% zoom.
-function dequantizeRenderPoints(pts: StrokePoint[], minSpacing: number): StrokePoint[] {
-  const deduped = dedupeRenderPoints(pts, minSpacing);
+function dequantizeRenderPoints(
+  pts: StrokePoint[],
+  minSpacing: number,
+  crispPaperMode = false
+): StrokePoint[] {
+  const deduped = dedupeRenderPoints(pts, crispPaperMode ? Math.min(minSpacing, 0.72) : minSpacing);
   const n = deduped.length;
   if (n < 3) return deduped;
 
-  const maxShift = Math.min(0.65, Math.max(0.35, minSpacing * 0.38));
+  const maxShift = crispPaperMode
+    ? 0.22
+    : Math.min(0.65, Math.max(0.35, minSpacing * 0.38));
+  const passes = crispPaperMode ? 1 : 2;
   const xs = new Float64Array(n);
   const ys = new Float64Array(n);
   for (let i = 0; i < n; i++) {
@@ -233,7 +258,7 @@ function dequantizeRenderPoints(pts: StrokePoint[], minSpacing: number): StrokeP
   nextX[n - 1] = xs[n - 1];
   nextY[n - 1] = ys[n - 1];
 
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < passes; pass++) {
     for (let i = 1; i < n - 1; i++) {
       let sx = 0.25 * xs[i - 1] + 0.5 * xs[i] + 0.25 * xs[i + 1];
       let sy = 0.25 * ys[i - 1] + 0.5 * ys[i] + 0.25 * ys[i + 1];
@@ -308,6 +333,7 @@ interface CachedStrokePath {
   len: number;
   size: number;
   tool: string;
+  strokeStyle: string;
   pressure: boolean;
   smoothness: number | undefined;
   mode: 'fill' | 'stroke';
@@ -409,6 +435,7 @@ export function drawStroke(
         len: pts.length,
         size: stroke.size,
         tool: 'highlighter',
+        strokeStyle: 'solid',
         pressure: false,
         smoothness: stroke.smoothness,
         mode: 'stroke',
@@ -440,7 +467,8 @@ export function drawStroke(
 
   // Single point tap -> draw dot
   if (pts.length === 1) {
-    const r = getPointRadius(stroke, 0);
+    const isPatternedTap = stroke.strokeStyle === 'dotted' || stroke.strokeStyle === 'dashed';
+    const r = isPatternedTap ? Math.max(0.25, stroke.size * 0.5) : getPointRadius(stroke, 0);
     ctx.fillStyle = stroke.color;
     ctx.beginPath();
     ctx.arc(pts[0].x, pts[0].y, r, 0, Math.PI * 2);
@@ -481,15 +509,24 @@ export function drawStroke(
   }
 
   const usePressure = isStrokePressureActive(stroke);
+  const strokeStyle = stroke.strokeStyle ?? 'solid';
+  const isPatternedPen = strokeStyle === 'dotted' || strokeStyle === 'dashed';
+  const crispPaperMode = (stroke.smoothness ?? 0) <= 10;
   const strokeDeqSpacing = Math.max(0.95, Math.min(1.65, stroke.size * 0.22));
 
-  // Fast GPU-accelerated constant-width path (Pressure OFF on Pen / Brush / Smooth Pencil)
+  // Fast GPU-accelerated constant-width path (Pressure OFF on Pen / Brush / Smooth Pencil,
+  // OR Dotted / Dashed Pen styles for crisp uniform spacing along curves)
   // Cached in Path2D WeakMap so scrolling/panning/zooming does zero geometry recomputation.
-  if (!usePressure && stroke.tool !== 'fountain') {
+  if (isPatternedPen || (!usePressure && stroke.tool !== 'fountain')) {
     ctx.strokeStyle = stroke.color;
     ctx.lineWidth = Math.max(0.5, stroke.size);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    if (strokeStyle === 'dotted') {
+      ctx.setLineDash([0.01, Math.max(4.5, stroke.size * 2.25)]);
+    } else if (strokeStyle === 'dashed') {
+      ctx.setLineDash([Math.max(8, stroke.size * 3.1), Math.max(6, stroke.size * 2.1)]);
+    }
 
     if (typeof Path2D !== 'undefined' && strokePathCache) {
       const cached = strokePathCache.get(pts);
@@ -498,6 +535,7 @@ export function drawStroke(
         cached.len === pts.length &&
         cached.size === stroke.size &&
         cached.tool === stroke.tool &&
+        cached.strokeStyle === strokeStyle &&
         cached.pressure === false &&
         cached.smoothness === stroke.smoothness &&
         cached.mode === 'stroke'
@@ -507,7 +545,17 @@ export function drawStroke(
         return;
       }
 
-      const renderPts = dequantizeRenderPoints(pts, strokeDeqSpacing);
+      const renderPts = isPatternedPen
+        ? dedupeAppendOnlyPoints(pts, 0.25)
+        : dequantizeRenderPoints(pts, strokeDeqSpacing, crispPaperMode);
+      if (renderPts.length === 1) {
+        ctx.fillStyle = stroke.color;
+        ctx.beginPath();
+        ctx.arc(renderPts[0].x, renderPts[0].y, Math.max(0.25, stroke.size * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
       const p2d = new Path2D();
       p2d.moveTo(renderPts[0].x, renderPts[0].y);
       if (renderPts.length === 2) {
@@ -524,6 +572,7 @@ export function drawStroke(
         len: pts.length,
         size: stroke.size,
         tool: stroke.tool,
+        strokeStyle,
         pressure: false,
         smoothness: stroke.smoothness,
         mode: 'stroke',
@@ -534,7 +583,17 @@ export function drawStroke(
       return;
     }
 
-    const renderPts = dequantizeRenderPoints(pts, strokeDeqSpacing);
+    const renderPts = isPatternedPen
+      ? dedupeAppendOnlyPoints(pts, 0.25)
+      : dequantizeRenderPoints(pts, strokeDeqSpacing, crispPaperMode);
+    if (renderPts.length === 1) {
+      ctx.fillStyle = stroke.color;
+      ctx.beginPath();
+      ctx.arc(renderPts[0].x, renderPts[0].y, Math.max(0.25, stroke.size * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
     ctx.beginPath();
     ctx.moveTo(renderPts[0].x, renderPts[0].y);
     if (renderPts.length === 2) {
@@ -561,6 +620,7 @@ export function drawStroke(
       cached.len === pts.length &&
       cached.size === stroke.size &&
       cached.tool === stroke.tool &&
+      cached.strokeStyle === strokeStyle &&
       cached.pressure === usePressure &&
       cached.smoothness === stroke.smoothness &&
       cached.mode === 'fill'
@@ -572,9 +632,9 @@ export function drawStroke(
     }
   }
 
-  // Dequantize integer-grid steps so ribbon edges stay smooth without live tip snapping.
+  // Dequantize integer-grid steps so ribbon edges stay smooth without rounding crisp paper-like corners.
   const minRibbonSpacing = Math.max(1.05, Math.min(1.8, stroke.size * 0.24));
-  const renderPts = dequantizeRenderPoints(pts, minRibbonSpacing);
+  const renderPts = dequantizeRenderPoints(pts, minRibbonSpacing, crispPaperMode);
   const renderStroke = renderPts === pts ? stroke : { ...stroke, points: renderPts };
 
   if (renderPts.length === 1) {
@@ -651,8 +711,8 @@ export function drawStroke(
     rightEdge[i] = { x: curr.x - nx * r, y: curr.y - ny * r };
   }
 
-  // Light 1-pass edge fairing on interior ribbon boundary points so curved outer borders stay crisp
-  if (renderPts.length >= 4) {
+  // Light 1-pass edge fairing on interior ribbon boundary points (skipped in 0-5% crisp paper mode)
+  if (!crispPaperMode && renderPts.length >= 4) {
     const smoothLeftX = new Float64Array(renderPts.length);
     const smoothLeftY = new Float64Array(renderPts.length);
     const smoothRightX = new Float64Array(renderPts.length);
@@ -718,6 +778,7 @@ export function drawStroke(
       len: pts.length,
       size: stroke.size,
       tool: stroke.tool,
+      strokeStyle,
       pressure: usePressure,
       smoothness: stroke.smoothness,
       mode: 'fill',
@@ -732,7 +793,98 @@ export function drawStroke(
   ctx.restore();
 }
 
-export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeObject) {
+function addRoundedRectToPath(
+  path: Path2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number
+) {
+  const rx = Math.min(x, x + w);
+  const ry = Math.min(y, y + h);
+  const rw = Math.abs(w);
+  const rh = Math.abs(h);
+  const r = Math.max(0, Math.min(radius, rw * 0.5, rh * 0.5));
+  if (typeof path.roundRect === 'function') {
+    path.roundRect(rx, ry, rw, rh, r);
+    return;
+  }
+  path.moveTo(rx + r, ry);
+  path.lineTo(rx + rw - r, ry);
+  path.quadraticCurveTo(rx + rw, ry, rx + rw, ry + r);
+  path.lineTo(rx + rw, ry + rh - r);
+  path.quadraticCurveTo(rx + rw, ry + rh, rx + rw - r, ry + rh);
+  path.lineTo(rx + r, ry + rh);
+  path.quadraticCurveTo(rx, ry + rh, rx, ry + rh - r);
+  path.lineTo(rx, ry + r);
+  path.quadraticCurveTo(rx, ry, rx + r, ry);
+  path.closePath();
+}
+
+function hashStringSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function createSeededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function getDefaultHatchColor(canvasBackground?: string): string {
+  if (canvasBackground) {
+    const rgb = parseHexRgb(canvasBackground);
+    if (rgb) {
+      const lightBg = isLightColor(canvasBackground);
+      // If canvas background itself is strongly red, pivot to a prominent blue/cyan for visibility
+      const isRedBg = rgb.r > 150 && rgb.r - Math.max(rgb.g, rgb.b) > 55;
+      if (isRedBg) {
+        return lightBg ? '#2563EB' : '#38BDF8';
+      }
+      // Prominent architectural red tuned for high contrast on light or dark paper
+      return lightBg ? '#DC2626' : '#F04848';
+    }
+  }
+  return '#EF4444';
+}
+
+function resolveHatchColor(
+  fillColor: string | undefined,
+  isCrossHatch: boolean,
+  canvasBackground?: string
+): { color: string; alphaScale: number } {
+  const baseAlpha = isCrossHatch ? 0.30 : 0.36;
+  if (!fillColor || fillColor === 'transparent') {
+    return { color: getDefaultHatchColor(canvasBackground), alphaScale: baseAlpha };
+  }
+  // If user explicitly chose a translucent rgba(...) fill tint, keep hatch lines subtle
+  const rgbaMatch = fillColor.match(
+    /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/i
+  );
+  if (rgbaMatch) {
+    return {
+      color: `rgb(${rgbaMatch[1]}, ${rgbaMatch[2]}, ${rgbaMatch[3]})`,
+      alphaScale: isCrossHatch ? 0.30 : 0.35,
+    };
+  }
+  return { color: fillColor, alphaScale: isCrossHatch ? 0.32 : 0.38 };
+}
+
+export function drawShape(
+  ctx: CanvasRenderingContext2D,
+  shape: ShapeObject,
+  canvasBackground?: string
+) {
   ctx.save();
   ctx.globalAlpha = shape.opacity;
   ctx.strokeStyle = shape.strokeColor;
@@ -752,10 +904,8 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeObject) {
     ctx.translate(-cx, -cy);
   }
 
-  const shouldFill = shape.fillColor && shape.fillColor !== 'transparent';
-  if (shouldFill) {
-    ctx.fillStyle = shape.fillColor;
-  }
+  const shouldFill = Boolean(shape.fillColor && shape.fillColor !== 'transparent');
+  const isHatched = shape.fillPattern === 'hatch' || shape.fillPattern === 'cross-hatch';
 
   if (shape.shapeType === 'line' || shape.shapeType === 'arrow') {
     const p1 = shape.points?.[0] ?? { x: shape.x, y: shape.y };
@@ -785,73 +935,180 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeObject) {
     return;
   }
 
-  ctx.beginPath();
+  // Build the closed shape boundary in an isolated Path2D so clipping & hatching
+  // never overwrite the outer border path.
+  const shapePath = new Path2D();
   const { x, y, width: w, height: h } = shape;
+  const rx = Math.min(x, x + w);
+  const ry = Math.min(y, y + h);
+  const rw = Math.abs(w);
+  const rh = Math.abs(h);
 
   switch (shape.shapeType) {
     case 'rectangle':
     case 'square':
-      ctx.rect(x, y, w, h);
+      shapePath.rect(rx, ry, rw, rh);
       break;
     case 'flowchart-process':
-      ctx.roundRect(x, y, w, h, 8);
+      addRoundedRectToPath(shapePath, rx, ry, rw, rh, 10);
       break;
     case 'flowchart-terminator':
-      ctx.roundRect(x, y, w, h, Math.min(Math.abs(w), Math.abs(h)) * 0.5);
+      addRoundedRectToPath(shapePath, rx, ry, rw, rh, Math.min(rw, rh) * 0.5);
       break;
     case 'flowchart-io': {
-      const skew = Math.min(Math.abs(w) * 0.2, 28);
-      ctx.moveTo(x + skew, y);
-      ctx.lineTo(x + w, y);
-      ctx.lineTo(x + w - skew, y + h);
-      ctx.lineTo(x, y + h);
-      ctx.closePath();
+      const skew = Math.min(rw * 0.2, 28);
+      shapePath.moveTo(rx + skew, ry);
+      shapePath.lineTo(rx + rw, ry);
+      shapePath.lineTo(rx + rw - skew, ry + rh);
+      shapePath.lineTo(rx, ry + rh);
+      shapePath.closePath();
       break;
     }
     case 'circle':
     case 'ellipse':
-      ctx.ellipse(cx, cy, Math.max(1, Math.abs(w) / 2), Math.max(1, Math.abs(h) / 2), 0, 0, Math.PI * 2);
+      shapePath.ellipse(cx, cy, Math.max(1, rw / 2), Math.max(1, rh / 2), 0, 0, Math.PI * 2);
       break;
     case 'triangle':
-      ctx.moveTo(x + w / 2, y);
-      ctx.lineTo(x + w, y + h);
-      ctx.lineTo(x, y + h);
-      ctx.closePath();
+      shapePath.moveTo(rx + rw / 2, ry);
+      shapePath.lineTo(rx + rw, ry + rh);
+      shapePath.lineTo(rx, ry + rh);
+      shapePath.closePath();
       break;
     case 'diamond':
     case 'flowchart-decision':
-      ctx.moveTo(x + w / 2, y);
-      ctx.lineTo(x + w, y + h / 2);
-      ctx.lineTo(x + w / 2, y + h);
-      ctx.lineTo(x, y + h / 2);
-      ctx.closePath();
+      shapePath.moveTo(rx + rw / 2, ry);
+      shapePath.lineTo(rx + rw, ry + rh / 2);
+      shapePath.lineTo(rx + rw / 2, ry + rh);
+      shapePath.lineTo(rx, ry + rh / 2);
+      shapePath.closePath();
       break;
     case 'polygon': {
       if (shape.points && shape.points.length >= 3) {
-        ctx.moveTo(shape.points[0].x, shape.points[0].y);
+        shapePath.moveTo(shape.points[0].x, shape.points[0].y);
         for (let i = 1; i < shape.points.length; i++) {
-          ctx.lineTo(shape.points[i].x, shape.points[i].y);
+          shapePath.lineTo(shape.points[i].x, shape.points[i].y);
         }
-        ctx.closePath();
+        shapePath.closePath();
       } else {
         const sides = Math.max(3, Math.min(32, Math.round(shape.sides ?? 6)));
-        const rx = Math.abs(w) / 2;
-        const ry = Math.abs(h) / 2;
+        const radX = rw / 2;
+        const radY = rh / 2;
         for (let i = 0; i < sides; i++) {
           const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
-          const px = cx + Math.cos(a) * rx;
-          const py = cy + Math.sin(a) * ry;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+          const px = cx + Math.cos(a) * radX;
+          const py = cy + Math.sin(a) * radY;
+          if (i === 0) shapePath.moveTo(px, py);
+          else shapePath.lineTo(px, py);
         }
-        ctx.closePath();
+        shapePath.closePath();
       }
       break;
     }
   }
 
-  if (shouldFill) ctx.fill();
-  ctx.stroke();
+  // Solid interior fill (skipped when hatched so diagonal lines remain crisp on clean paper)
+  if (shouldFill && !isHatched) {
+    ctx.fillStyle = shape.fillColor;
+    ctx.fill(shapePath);
+  }
+
+  // Architectural diagonal hatching / cross-hatching clipped strictly inside shapePath
+  if (isHatched) {
+    let minX = rx;
+    let maxX = rx + rw;
+    let minY = ry;
+    let maxY = ry + rh;
+    if (shape.shapeType === 'polygon' && shape.points && shape.points.length >= 3) {
+      minX = Infinity;
+      maxX = -Infinity;
+      minY = Infinity;
+      maxY = -Infinity;
+      for (const p of shape.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+    const bw = Math.max(1, maxX - minX);
+    const bh = Math.max(1, maxY - minY);
+    const isCrossHatch = shape.fillPattern === 'cross-hatch';
+    const rawStep = Math.max(8, Math.min(13, shape.strokeWidth * 2.3 + 5.2));
+    const hatchStep = Math.max(rawStep, (bw + bh) / 260);
+    const hatchStyle = resolveHatchColor(shape.fillColor, isCrossHatch, canvasBackground);
+    const baseLineWidth = Math.max(0.65, Math.min(1.25, shape.strokeWidth * 0.27));
+    const baseAlpha = shape.opacity * hatchStyle.alphaScale;
+    const rand = createSeededRandom(hashStringSeed(shape.id || 'hatch'));
+
+    // Bucket sketchy lines into 3 subtle weight/opacity layers for organic hand-hatched feel with minimal draw calls
+    const buckets: Array<{ widthMult: number; alphaMult: number; path: Path2D }> = [
+      { widthMult: 0.78, alphaMult: 0.74, path: new Path2D() },
+      { widthMult: 1.0, alphaMult: 1.0, path: new Path2D() },
+      { widthMult: 1.16, alphaMult: 1.18, path: new Path2D() },
+    ];
+
+    const addSketchyHatchLine = (x1: number, y1: number, x2: number, y2: number) => {
+      const bucket = buckets[Math.floor(rand() * buckets.length)];
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      // Subtle hand-drawn bow/waviness perpendicular to line direction
+      const bow = (rand() - 0.5) * Math.min(4.5, Math.max(1.4, len * 0.018));
+      const midT = 0.35 + rand() * 0.3;
+      const cpx = x1 + dx * midT + nx * bow;
+      const cpy = y1 + dy * midT + ny * bow;
+      bucket.path.moveTo(x1, y1);
+      bucket.path.quadraticCurveTo(cpx, cpy, x2, y2);
+    };
+
+    // Primary ~45° diagonal organic hatch lines (/)
+    let d = -hatchStep * (0.5 + rand() * 0.8);
+    while (d <= bw + bh + hatchStep) {
+      const topJitter = (rand() - 0.5) * hatchStep * 0.9;
+      const botJitter = (rand() - 0.5) * hatchStep * 0.9;
+      addSketchyHatchLine(
+        minX + d + topJitter,
+        minY - 2,
+        minX + d - bh + botJitter,
+        maxY + 2
+      );
+      d += hatchStep * (0.72 + rand() * 0.58);
+    }
+
+    // Secondary ~-45° cross-hatch lines (\)
+    if (isCrossHatch) {
+      const crossStep = hatchStep * 1.12;
+      let dc = -bh - crossStep * (0.4 + rand() * 0.8);
+      while (dc <= bw + crossStep) {
+        const topJitter = (rand() - 0.5) * crossStep * 0.9;
+        const botJitter = (rand() - 0.5) * crossStep * 0.9;
+        addSketchyHatchLine(
+          minX + dc + topJitter,
+          minY - 2,
+          minX + dc + bh + botJitter,
+          maxY + 2
+        );
+        dc += crossStep * (0.74 + rand() * 0.56);
+      }
+    }
+
+    ctx.save();
+    ctx.clip(shapePath);
+    ctx.strokeStyle = hatchStyle.color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const b of buckets) {
+      ctx.globalAlpha = Math.min(1, baseAlpha * b.alphaMult);
+      ctx.lineWidth = baseLineWidth * b.widthMult;
+      ctx.stroke(b.path);
+    }
+    ctx.restore();
+  }
+
+  // Crisp outer shape border rendered cleanly above the clipped hatch lines
+  ctx.stroke(shapePath);
   ctx.restore();
 }
 
@@ -892,33 +1149,122 @@ export function drawImageObject(
 }
 
 export function drawLaserTrail(ctx: CanvasRenderingContext2D, trail: LaserTrail, now: number, durationMs: number) {
-  const pts = trail.points.filter((p) => now - p.t < durationMs);
-  if (pts.length < 2) return;
+  const rawPts = trail.points.filter((p) => now - p.t < durationMs);
+  if (rawPts.length === 0) return;
+
+  const headPt = rawPts[rawPts.length - 1];
+  const headLife = Math.max(0, Math.min(1, 1 - (now - headPt.t) / durationMs));
+  if (headLife <= 0.005) return;
+
+  const baseRadius = Math.max(2.2, trail.size * 0.52);
+
+  // Deduplicate near-coincident points so tangent normals stay clean and jitter-free
+  const deduped: Array<{ x: number; y: number; t: number }> = [rawPts[0]];
+  for (let i = 1; i < rawPts.length - 1; i++) {
+    const prev = deduped[deduped.length - 1];
+    const dx = rawPts[i].x - prev.x;
+    const dy = rawPts[i].y - prev.y;
+    if (dx * dx + dy * dy >= 0.64) {
+      deduped.push(rawPts[i]);
+    }
+  }
+  if (rawPts.length > 1) {
+    const last = rawPts[rawPts.length - 1];
+    const prev = deduped[deduped.length - 1];
+    if ((last.x - prev.x) ** 2 + (last.y - prev.y) ** 2 >= 0.04) {
+      deduped.push(last);
+    }
+  }
 
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (let i = 1; i < pts.length; i++) {
-    const age = (now - pts[i].t) / durationMs;
-    const alpha = Math.max(0, 1 - age);
-    // Outer glow
-    ctx.strokeStyle = trail.color;
-    ctx.globalAlpha = alpha * 0.35;
-    ctx.lineWidth = trail.size * 2.8;
-    ctx.beginPath();
-    ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
-    ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.stroke();
+  ctx.fillStyle = trail.color;
+  ctx.shadowColor = trail.color;
+  ctx.shadowBlur = Math.max(3.5, baseRadius * 1.45);
+  ctx.globalAlpha = Math.min(1, Math.pow(headLife, 0.72));
 
-    // Crisp bright core
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.globalAlpha = alpha * 0.92;
-    ctx.lineWidth = Math.max(1.5, trail.size * 0.75);
+  if (deduped.length < 2) {
+    const dotR = Math.max(0.8, baseRadius * Math.pow(headLife, 0.75));
     ctx.beginPath();
-    ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
-    ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.stroke();
+    ctx.arc(headPt.x, headPt.y, dotR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
   }
+
+  // Two light spatial smoothing passes on interior vertices for a silky fluid comet curve
+  let pts = deduped.map((p) => ({ x: p.x, y: p.y, t: p.t }));
+  for (let pass = 0; pass < 2 && pts.length >= 3; pass++) {
+    const smoothed = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) {
+      smoothed.push({
+        x: pts[i - 1].x * 0.25 + pts[i].x * 0.5 + pts[i + 1].x * 0.25,
+        y: pts[i - 1].y * 0.25 + pts[i].y * 0.5 + pts[i + 1].y * 0.25,
+        t: pts[i].t,
+      });
+    }
+    smoothed.push(pts[pts.length - 1]);
+    pts = smoothed;
+  }
+
+  const n = pts.length;
+  const left: Array<{ x: number; y: number }> = new Array(n);
+  const right: Array<{ x: number; y: number }> = new Array(n);
+  let headNormalX = 0;
+  let headNormalY = 1;
+  let headRadius = baseRadius;
+
+  for (let i = 0; i < n; i++) {
+    const pPrev = pts[Math.max(0, i - 1)];
+    const pNext = pts[Math.min(n - 1, i + 1)];
+    let tx = pNext.x - pPrev.x;
+    let ty = pNext.y - pPrev.y;
+    const len = Math.hypot(tx, ty) || 1;
+    tx /= len;
+    ty /= len;
+
+    const nx = -ty;
+    const ny = tx;
+
+    const progress = i / (n - 1); // 0 at sharp tail -> 1 at rounded head
+    const pointLife = Math.max(0, Math.min(1, 1 - (now - pts[i].t) / durationMs));
+    const taper = Math.pow(progress, 1.3) * Math.pow(pointLife, 0.72);
+    const r = i === 0 ? 0 : Math.max(0.12, baseRadius * taper);
+
+    left[i] = { x: pts[i].x + nx * r, y: pts[i].y + ny * r };
+    right[i] = { x: pts[i].x - nx * r, y: pts[i].y - ny * r };
+
+    if (i === n - 1) {
+      headNormalX = nx;
+      headNormalY = ny;
+      headRadius = r;
+    }
+  }
+
+  // Construct closed smooth variable-width comet polygon: needle tail -> smooth left edge -> rounded head cap -> smooth right edge
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+
+  for (let i = 1; i < n - 1; i++) {
+    const midX = (left[i].x + left[i + 1].x) * 0.5;
+    const midY = (left[i].y + left[i + 1].y) * 0.5;
+    ctx.quadraticCurveTo(left[i].x, left[i].y, midX, midY);
+  }
+  ctx.lineTo(left[n - 1].x, left[n - 1].y);
+
+  // Rounded comet head arc curving outward past pts[n - 1]
+  const head = pts[n - 1];
+  const startAngle = Math.atan2(headNormalY, headNormalX);
+  const endAngle = Math.atan2(-headNormalY, -headNormalX);
+  ctx.arc(head.x, head.y, headRadius, startAngle, endAngle, true);
+
+  for (let i = n - 2; i >= 1; i--) {
+    const midX = (right[i].x + right[i - 1].x) * 0.5;
+    const midY = (right[i].y + right[i - 1].y) * 0.5;
+    ctx.quadraticCurveTo(right[i].x, right[i].y, midX, midY);
+  }
+  ctx.lineTo(pts[0].x, pts[0].y);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
@@ -1053,15 +1399,15 @@ export function drawPaperBackground(
     }
     ctx.stroke();
   } else if (page.paperStyle === 'graph' && viewport.scale >= 0.2) {
-    // Engineering graph paper: whisper-soft minor sub-grid + delicate 5x5 major lines on light backgrounds
+    // Classic light-opacity blue engineering graph paper: whisper-soft 1mm minor lines + crisp 5x5 major lines
     const minor = PAPER_GRAPH_SPACING;
     const major = minor * 5;
     const gx0 = Math.floor(minX / minor) * minor;
     const gy0 = Math.floor(minY / minor) * minor;
 
     if (viewport.scale >= 0.35) {
-      ctx.strokeStyle = lightPaper ? 'rgba(52, 84, 108, 0.115)' : 'rgba(245, 240, 230, 0.095)';
-      ctx.lineWidth = 0.72 / viewport.scale;
+      ctx.strokeStyle = lightPaper ? 'rgba(59, 130, 200, 0.075)' : 'rgba(245, 240, 230, 0.075)';
+      ctx.lineWidth = 0.65 / viewport.scale;
       ctx.beginPath();
       for (let x = gx0; x <= maxX; x += minor) {
         if (Math.round(x / minor) % 5 === 0) continue;
@@ -1078,8 +1424,8 @@ export function drawPaperBackground(
 
     const mx0 = Math.floor(minX / major) * major;
     const my0 = Math.floor(minY / major) * major;
-    ctx.strokeStyle = lightPaper ? 'rgba(52, 84, 108, 0.21)' : 'rgba(200, 180, 138, 0.20)';
-    ctx.lineWidth = 0.95 / viewport.scale;
+    ctx.strokeStyle = lightPaper ? 'rgba(59, 130, 200, 0.19)' : 'rgba(200, 180, 138, 0.17)';
+    ctx.lineWidth = 0.9 / viewport.scale;
     ctx.beginPath();
     for (let x = mx0; x <= maxX; x += major) {
       ctx.moveTo(x, minY);
@@ -1214,7 +1560,8 @@ export function renderCommittedPage(
   viewport: ViewportTransform,
   width: number,
   height: number,
-  onImageLoad?: () => void
+  onImageLoad?: () => void,
+  canvasBackground?: string
 ) {
   ctx.clearRect(0, 0, width, height);
 
@@ -1302,7 +1649,7 @@ export function renderCommittedPage(
       if (item.kind === 'stroke') {
         drawStroke(ctx, item.data);
       } else {
-        drawShape(ctx, item.data);
+        drawShape(ctx, item.data, canvasBackground);
       }
     }
     ctx.restore();

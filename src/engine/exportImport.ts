@@ -89,7 +89,7 @@ export async function renderPageToCanvas(
   objCanvas.width = out.width;
   objCanvas.height = out.height;
   const objCtx = objCanvas.getContext('2d')!;
-  renderCommittedPage(objCtx, hiCtx, content, viewport, out.width, out.height);
+  renderCommittedPage(objCtx, hiCtx, content, viewport, out.width, out.height, undefined, page.backgroundColor);
   ctx.drawImage(objCanvas, 0, 0);
 
   // 3. Rich text boxes rendered cleanly onto export canvas

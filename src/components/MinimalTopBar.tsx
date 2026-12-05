@@ -24,7 +24,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import type { PageMeta, PolygonConfig, ShapeType, ThemeMode } from '../types';
+import type { PageMeta, PolygonConfig, ShapeFillPattern, ShapeType, ThemeMode } from '../types';
 import { PAPER_STYLE_OPTIONS, PaperPatternPreviewSvg } from './PaperPatternPreview';
 
 const PAPER_BG_SWATCHES = ['#1A221F', '#121716', '#F5F0E6', '#FFFFFF'];
@@ -74,13 +74,22 @@ function buildNgonSvgPoints(sides: number, cx: number, cy: number, r: number, an
   return pts.join(' ');
 }
 
-const ShapePreviewSvg: React.FC<{ shape: ShapeType; polygonSides?: number; polygonAngleDeg?: number }> = ({
+const ShapePreviewSvg: React.FC<{
+  shape: ShapeType;
+  polygonSides?: number;
+  polygonAngleDeg?: number;
+  fillPattern?: ShapeFillPattern;
+}> = ({
   shape,
   polygonSides = 6,
   polygonAngleDeg = 0,
+  fillPattern = 'solid',
 }) => {
+  const isClosed = shape !== 'line' && shape !== 'arrow';
+  const showHatch = isClosed && (fillPattern === 'hatch' || fillPattern === 'cross-hatch');
+  const patternId = `shape-hatch-${shape}-${fillPattern}`;
   const common = {
-    fill: 'none',
+    fill: showHatch ? `url(#${patternId})` : 'none',
     stroke: 'currentColor',
     strokeWidth: 1.85,
     strokeLinecap: 'round' as const,
@@ -89,11 +98,27 @@ const ShapePreviewSvg: React.FC<{ shape: ShapeType; polygonSides?: number; polyg
 
   return (
     <svg viewBox="0 0 28 28" className="w-6 h-6" aria-hidden="true">
-      {shape === 'line' && <line x1="5" y1="23" x2="23" y2="5" {...common} />}
+      {showHatch && (
+        <defs>
+          <pattern
+            id={patternId}
+            width="5"
+            height="5"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <line x1="0" y1="0" x2="0" y2="5" stroke="#EF4444" strokeWidth="0.8" strokeOpacity="0.55" />
+            {fillPattern === 'cross-hatch' && (
+              <line x1="0" y1="0" x2="5" y2="0" stroke="#EF4444" strokeWidth="0.8" strokeOpacity="0.5" />
+            )}
+          </pattern>
+        </defs>
+      )}
+      {shape === 'line' && <line x1="5" y1="23" x2="23" y2="5" {...common} fill="none" />}
       {shape === 'arrow' && (
         <>
-          <line x1="5" y1="23" x2="22" y2="6" {...common} />
-          <polyline points="14,6 22,6 22,14" {...common} />
+          <line x1="5" y1="23" x2="22" y2="6" {...common} fill="none" />
+          <polyline points="14,6 22,6 22,14" {...common} fill="none" />
         </>
       )}
       {shape === 'rectangle' && <rect x="4" y="6.5" width="20" height="15" {...common} />}
@@ -118,6 +143,7 @@ interface MinimalTopBarProps {
   theme: ThemeMode;
   manualShapeType: ShapeType;
   polygonConfig: PolygonConfig;
+  shapeFillPattern: ShapeFillPattern;
   isShapeToolActive: boolean;
   onGoHome: () => void;
   onTogglePagesDrawer: () => void;
@@ -127,6 +153,7 @@ interface MinimalTopBarProps {
   onToggleSnapToGrid: () => void;
   onSelectManualShape: (shape: ShapeType) => void;
   onUpdatePolygonConfig: (next: PolygonConfig) => void;
+  onChangeShapeFillPattern: (pattern: ShapeFillPattern) => void;
   onTriggerImageUpload: () => void;
   onSelectZoom: (scale: number) => void;
   onZoomReset: () => void;
@@ -157,6 +184,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
   theme,
   manualShapeType,
   polygonConfig,
+  shapeFillPattern,
   isShapeToolActive,
   onGoHome,
   onTogglePagesDrawer,
@@ -166,6 +194,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
   onToggleSnapToGrid,
   onSelectManualShape,
   onUpdatePolygonConfig,
+  onChangeShapeFillPattern,
   onTriggerImageUpload,
   onSelectZoom,
   onZoomReset,
@@ -475,6 +504,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                           shape={s.id}
                           polygonSides={polygonConfig.sides}
                           polygonAngleDeg={polygonConfig.angleDeg}
+                          fillPattern={shapeFillPattern}
                         />
                         {isPolygonTile && (
                           <span
@@ -488,6 +518,62 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Inside Fill Design: Outline / Hatching / Cross-Hatch */}
+                <div className="pt-2 border-t border-[#DFD7C5] dark:border-[#2C3934] space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-[#647268] dark:text-[#96A29A]">
+                    <span>Inside Design</span>
+                    <span className="normal-case text-[10px] text-[#7F8C6A]">
+                      {shapeFillPattern === 'hatch'
+                        ? 'Hatching'
+                        : shapeFillPattern === 'cross-hatch'
+                          ? 'Cross-Hatch'
+                          : 'Outline'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'solid' as const, label: 'Outline' },
+                        { id: 'hatch' as const, label: 'Hatch' },
+                        { id: 'cross-hatch' as const, label: 'Cross' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = shapeFillPattern === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeShapeFillPattern(opt.id)}
+                          className={`flex items-center justify-center gap-1.5 py-1.5 px-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] shadow-sm'
+                              : 'bg-[#F5F0E6] dark:bg-[#232F2B] text-[#45534B] dark:text-[#C5CFC8] hover:bg-[#EAE2D1] dark:hover:bg-[#2E3E38]'
+                          }`}
+                        >
+                          <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+                            <rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                            {opt.id !== 'solid' && (
+                              <>
+                                <line x1="2" y1="9" x2="9" y2="2" stroke="currentColor" strokeWidth="1.15" />
+                                <line x1="2" y1="14" x2="14" y2="2" stroke="currentColor" strokeWidth="1.15" />
+                                <line x1="7" y1="14" x2="14" y2="7" stroke="currentColor" strokeWidth="1.15" />
+                              </>
+                            )}
+                            {opt.id === 'cross-hatch' && (
+                              <>
+                                <line x1="7" y1="2" x2="14" y2="9" stroke="currentColor" strokeWidth="1.15" />
+                                <line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" strokeWidth="1.15" />
+                                <line x1="2" y1="7" x2="9" y2="14" stroke="currentColor" strokeWidth="1.15" />
+                              </>
+                            )}
+                          </svg>
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Custom N-gon Settings */}

@@ -194,7 +194,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   theme: 'dark',
   palmRejection: true,
   autoShapeRecognition: true,
-  laserDurationMs: 2200,
+  laserDurationMs: 1650,
   preferredEraserTool: 'stroke-eraser',
   drawing: DEFAULT_DRAWING_SETTINGS,
   recentColors: ['#F5F0E6', '#C8B48A', '#7F8C6A', '#FB923C', '#38BDF8', '#FDE047'],

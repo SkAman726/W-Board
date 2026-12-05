@@ -70,9 +70,13 @@ export interface BoundingBox {
   maxY: number;
 }
 
+export type PenStrokeStyle = 'solid' | 'dotted' | 'dashed';
+export type ShapeFillPattern = 'solid' | 'hatch' | 'cross-hatch';
+
 export interface StrokeObject {
   id: string;
   tool: Exclude<PenToolType, 'laser'>;
+  strokeStyle?: PenStrokeStyle;
   color: string;
   size: number;
   opacity: number;
@@ -109,6 +113,7 @@ export interface ShapeObject {
   strokeColor: string;
   strokeWidth: number;
   fillColor: string; // 'transparent' or hex
+  fillPattern?: ShapeFillPattern;
   opacity: number;
   zIndex: number;
   groupId?: string;

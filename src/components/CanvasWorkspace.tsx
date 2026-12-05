@@ -4,10 +4,12 @@ import type {
   LaserTrail,
   PageContentData,
   PageMeta,
+  PenStrokeStyle,
   PolygonConfig,
   PressureCurvePreset,
   RenderingMode,
   SelectedObjectRef,
+  ShapeFillPattern,
   ShapeObject,
   ShapeType,
   StrokeObject,
@@ -56,6 +58,7 @@ interface CanvasWorkspaceProps {
   zoomLocked: boolean;
   onViewportChange: (next: ViewportTransform) => void;
   activeTool: CanvasToolType;
+  penStrokeStyle: PenStrokeStyle;
   color: string;
   size: number;
   opacity: number;
@@ -70,6 +73,7 @@ interface CanvasWorkspaceProps {
   manualShapeType: ShapeType;
   polygonConfig: PolygonConfig;
   shapeFillColor: string;
+  shapeFillPattern: ShapeFillPattern;
   snapToGrid: boolean;
   theme: ThemeMode;
   selectedRefs: SelectedObjectRef[];
@@ -164,6 +168,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   zoomLocked,
   onViewportChange,
   activeTool,
+  penStrokeStyle,
   color,
   size,
   opacity,
@@ -178,6 +183,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   manualShapeType,
   polygonConfig,
   shapeFillColor,
+  shapeFillPattern,
   snapToGrid,
   theme,
   selectedRefs,
@@ -493,13 +499,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       height,
       () => {
         redrawCommitted();
-      }
+      },
+      pageRef.current.backgroundColor
     );
   }, []);
 
   useEffect(() => {
     redrawCommitted();
-  }, [redrawCommitted, canvasSize, renderingMode, content]);
+  }, [redrawCommitted, canvasSize, renderingMode, content, page.backgroundColor]);
 
   // Initialize Windows Ink W3C Delegated Ink Trail presenter when supported (Edge / Chrome on Windows)
   useEffect(() => {
@@ -559,7 +566,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
 
     // 1. Local Active Stroke (with transient Windows Ink predicted tip) OR Snapped Shape Preview
     if (snappedShapePreviewRef.current) {
-      drawShape(ctx, snappedShapePreviewRef.current);
+      drawShape(ctx, snappedShapePreviewRef.current, pageRef.current.backgroundColor);
       const sh = snappedShapePreviewRef.current;
       ctx.save();
       ctx.strokeStyle = '#38BDF8';
@@ -592,7 +599,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
 
     // 3. Manual Shape Drag Preview
     if (manualShapeRef.current) {
-      drawShape(ctx, manualShapeRef.current.shape);
+      drawShape(ctx, manualShapeRef.current.shape, pageRef.current.backgroundColor);
     }
 
     // 4. Ephemeral Laser Trails
@@ -805,7 +812,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       ) {
         const dotRadius = Math.max(2 / vp.scale, toolSize * 0.5 + 0.8 / vp.scale);
         const screenDiameter = dotRadius * 2 * vp.scale;
-        const dotColor = curTool === 'laser' ? '#EF4444' : toolColor;
+        const dotColor = toolColor;
         const borderColor = isLightColor(dotColor)
           ? 'rgba(15, 23, 42, 0.72)'
           : 'rgba(255, 255, 255, 0.8)';
@@ -1364,6 +1371,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         strokeColor: color,
         strokeWidth: Math.max(1.5, size),
         fillColor: shapeFillColor,
+        fillPattern: shapeFillPattern !== 'solid' ? shapeFillPattern : undefined,
         opacity,
         zIndex: getMaxZIndex(contentRef.current) + 1,
       };
@@ -1372,11 +1380,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       return;
     }
 
-    // Laser Pointer (temporary glowing stroke)
+    // Laser Pointer (ephemeral tapered comet stroke)
     if (effectiveTool === 'laser') {
       const trail: LaserTrail = {
         id: `laser-${Date.now()}`,
-        color: color === '#F1F5F9' ? '#EF4444' : color,
+        color: color || '#EF4444',
         size: Math.max(4, size),
         points: [{ x: world.x, y: world.y, t: now }],
       };
@@ -1417,10 +1425,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         t: downTs,
       };
 
+      const isPatternedPen =
+        effectiveTool === 'pen' && (penStrokeStyle === 'dotted' || penStrokeStyle === 'dashed');
       const stabilizer = new RealtimeStrokeStabilizer(
         smoothness,
         useHardwarePressure,
-        viewportRef.current.scale
+        viewportRef.current.scale,
+        isPatternedPen
       );
       stabilizerRef.current = stabilizer;
       const initialPoints = stabilizer.begin(pt);
@@ -1429,6 +1440,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       activeStrokeRef.current = {
         id: newStrokeId,
         tool: effectiveTool as StrokeObject['tool'],
+        strokeStyle:
+          effectiveTool === 'pen' && penStrokeStyle !== 'solid' ? penStrokeStyle : undefined,
         color,
         size,
         opacity,

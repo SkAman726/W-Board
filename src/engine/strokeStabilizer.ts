@@ -116,21 +116,21 @@ export function getStabilizerParams(smoothnessPercent: number): StabilizerParams
     };
   }
 
-  // Real-time One Euro + EMA tuned to eliminate hand tremor & digitizer jitter even at low smoothness (1-25%)
-  const minCutoff = 4.0 * Math.pow(0.08, Math.pow(s, 0.85));
-  const beta = 0.036 * Math.pow(1 - s, 1.75) + 0.0015;
-  const minDist = 0.75 + 2.0 * Math.pow(s, 1.05);
-  const emaWeight = clamp(0.68 - 0.46 * Math.pow(s, 0.85), 0.22, 0.68);
+  // Crisp paper-like stabilization at low smoothness (1-15%), smoothly ramping into calligraphic fairing at 25-99%
+  const minCutoff = 18.0 * Math.pow(0.025, Math.pow(s, 0.72));
+  const beta = 0.22 * Math.pow(1 - s, 1.8) + 0.002;
+  const minDist = 0.35 + 2.1 * Math.pow(s, 1.25);
+  const emaWeight = clamp(0.95 - 0.72 * Math.pow(s, 0.8), 0.24, 0.95);
 
-  // Perceptually smooth spatial Gaussian sigma in pixels along arc length:
-  // 5% -> ~2.6px | 10% -> ~4.4px | 25% -> ~10.8px | 50% -> ~26.5px | 75% -> ~54px | 95% -> ~96px
-  const sigmaPx = 1.15 + 36 * Math.pow(s, 1.22) + 68 * Math.pow(s, 2.75);
+  // Perceptually progressive Gaussian sigma in pixels along arc length:
+  // 1% -> ~0.35px | 5% -> ~0.72px | 10% -> ~1.55px | 25% -> ~6.2px | 50% -> ~22px | 75% -> ~50px | 95% -> ~94px
+  const sigmaPx = 0.22 + 34 * Math.pow(s, 1.52) + 66 * Math.pow(s, 2.8);
 
   // Gentle direct chord interpolation above 65% so 80% -> 99% glides continuously toward 100% straight line
   const chordPull = s <= 0.65 ? 0 : clamp(Math.pow((s - 0.65) / 0.35, 1.5) * 0.72, 0, 0.72);
 
-  // 1 Chaikin pass from 1%+, 2 passes from 20%+ for ultra-clean C1/C2 flowing curves
-  const chaikinPasses = sPct >= 20 ? 2 : sPct >= 1 ? 1 : 0;
+  // Skip Chaikin corner-cutting below 15% so everyday handwriting keeps crisp pen-on-paper corners
+  const chaikinPasses = sPct >= 35 ? 2 : sPct >= 15 ? 1 : 0;
 
   return {
     smoothness: sPct,
@@ -258,31 +258,35 @@ function applySpatialCurveFairing(
   const firstPt = rawInput[0];
   const lastPt = rawInput[rawInput.length - 1];
 
-  // Uniformly resample along arc length (consistent step in live & final so strokes never jump on pen-up)
-  const targetStep = isLivePreview
-    ? Math.max(2.0, Math.min(3.6, params.sigmaPx * 0.18))
-    : Math.max(1.8, Math.min(3.5, params.sigmaPx * 0.16));
-  const { pts, step } = resampleUniformArc(rawInput, targetStep, isLivePreview ? 360 : 640);
+  // Uniformly resample along arc length (fine spacing at low smoothness preserves tight handwritten letter corners)
+  const targetStep =
+    params.smoothness <= 12
+      ? Math.max(1.15, Math.min(1.85, params.sigmaPx * 1.15 + 0.9))
+      : isLivePreview
+        ? Math.max(1.8, Math.min(3.4, params.sigmaPx * 0.18))
+        : Math.max(1.6, Math.min(3.2, params.sigmaPx * 0.16));
+  const { pts, step } = resampleUniformArc(rawInput, targetStep, isLivePreview ? 420 : 680);
   const n = pts.length;
   if (n <= 2) return pts;
 
-  // Detect ONLY genuine sharp corners (> 108° over a ~9px chord) at low-to-medium smoothness (<= 35%)
-  // so letters like M/V/Z stay crisp during handwriting, while 35%+ curve fairing stays 100% kink-free!
+  // Preserve crisp handwriting corners (v, w, m, n, z, 2, 7) at low-to-medium smoothness (1–35%)
+  // so writing feels sharp and authentic like ink on paper, while 36%+ produces flowing curves.
   const cuspLock = new Float32Array(n);
-  const cuspMaxLock = params.smoothness >= 35 ? 0 : clamp(0.52 * (1 - params.smoothness / 35), 0, 0.52);
-  if (cuspMaxLock > 0.02 && n >= 7) {
-    const win = clamp(Math.round(9 / step), 2, Math.floor((n - 1) / 3));
+  const cuspMaxLock = params.smoothness >= 36 ? 0 : clamp(0.84 * (1 - params.smoothness / 36), 0, 0.84);
+  if (cuspMaxLock > 0.02 && n >= 5) {
+    const cornerDegThreshold = params.smoothness <= 12 ? 64 : 88;
+    const win = clamp(Math.round((params.smoothness <= 12 ? 5.5 : 8.5) / step), 1, Math.floor((n - 1) / 3));
     for (let i = win; i < n - win; i++) {
       const turn = turnAngleDeg(pts[i - win], pts[i], pts[i + win]);
-      if (turn > 108) {
-        cuspLock[i] = clamp((turn - 108) / 32, 0, 1) * cuspMaxLock;
+      if (turn > cornerDegThreshold) {
+        cuspLock[i] = clamp((turn - cornerDegThreshold) / 34, 0, 1) * cuspMaxLock;
       }
     }
   }
 
   // Spatial Gaussian convolution with reflected boundary extension
-  const sigmaSamples = Math.max(0.55, params.sigmaPx / Math.max(0.5, step));
-  const radius = clamp(Math.ceil(sigmaSamples * 2.6), 1, Math.min(isLivePreview ? 48 : 96, n - 1));
+  const sigmaSamples = Math.max(0.35, params.sigmaPx / Math.max(0.5, step));
+  const radius = clamp(Math.ceil(sigmaSamples * 2.5), 1, Math.min(isLivePreview ? 48 : 96, n - 1));
   const invTwoSigmaSq = 1 / (2 * sigmaSamples * sigmaSamples);
 
   const weights = new Float64Array(radius * 2 + 1);
@@ -371,9 +375,9 @@ function applySpatialCurveFairing(
   const passes = isLivePreview ? Math.min(1, params.chaikinPasses) : params.chaikinPasses;
   const refined = passes > 0 && smoothed.length <= 420 ? chaikinRefine(smoothed, passes) : smoothed;
 
-  // Decimate collinear / ultra-dense micro-points lightly after Chaikin so rendered paths stay fast & crisp
+  // Decimate collinear / ultra-dense micro-points lightly so rendered paths stay fast & crisp
   const out: StrokePoint[] = [refined[0]];
-  const keepStep = isLivePreview ? 2.2 : 1.6;
+  const keepStep = params.smoothness <= 12 ? 1.15 : isLivePreview ? 2.0 : 1.5;
   for (let i = 1; i < refined.length - 1; i++) {
     const prev = out[out.length - 1];
     if (Math.hypot(refined[i].x - prev.x, refined[i].y - prev.y) >= keepStep) {
@@ -435,6 +439,7 @@ export class RealtimeStrokeStabilizer {
   pressureEnabled: boolean;
   private readonly params: StabilizerParams;
   private readonly invScale: number;
+  private readonly appendOnly: boolean;
   private readonly xEuro = new OneEuroAxis();
   private readonly yEuro = new OneEuroAxis();
   private readonly pFilter = new LowPass1D();
@@ -446,10 +451,16 @@ export class RealtimeStrokeStabilizer {
   private emaY = 0;
   private lastT = 0;
 
-  constructor(smoothnessPercent: number, pressureEnabled: boolean, viewportScale = 1) {
+  constructor(
+    smoothnessPercent: number,
+    pressureEnabled: boolean,
+    viewportScale = 1,
+    appendOnly = false
+  ) {
     this.smoothness = clamp(Math.round(smoothnessPercent), 0, 100);
     this.pressureEnabled = pressureEnabled;
     this.invScale = 1 / Math.max(0.5, Math.min(6, viewportScale));
+    this.appendOnly = appendOnly;
     this.params = getStabilizerParams(this.smoothness);
   }
 
@@ -486,9 +497,10 @@ export class RealtimeStrokeStabilizer {
 
     const prevRaw = this.rawPoints[this.rawPoints.length - 1];
     const rawDist = Math.hypot(pt.x - prevRaw.x, pt.y - prevRaw.y);
-    const minWorldDeadzone = 0.72 * this.invScale;
+    const minWorldDeadzone = 0.35 * this.invScale;
 
-    // 0% — Natural low-latency handwriting with clean digitizer jitter & hand-tremor suppression
+    // 0% — Authentic pen-on-paper: direct 1:1 tracking with zero corner rounding or rubbery lag,
+    // using only an ultra-light high-cutoff One Euro guard for stationary sub-pixel digitizer noise.
     if (this.smoothness === 0) {
       if (rawDist < minWorldDeadzone) return this.renderPoints;
       this.rawPoints.push(pt);
@@ -496,33 +508,18 @@ export class RealtimeStrokeStabilizer {
       const dtSec = rawDt > 0 ? clamp(rawDt, 0.002, 0.06) : 0.008;
       this.lastT = pt.t;
 
-      const euroX = this.xEuro.filter(pt.x, dtSec, 4.2, 0.04, 1.5);
-      const euroY = this.yEuro.filter(pt.y, dtSec, 4.2, 0.04, 1.5);
-      this.emaX = this.emaX + (euroX - this.emaX) * 0.72;
-      this.emaY = this.emaY + (euroY - this.emaY) * 0.72;
-      const smoothP = this.pressureEnabled ? this.pFilter.filter(pt.p, 0.45) : 0.5;
+      const euroX = this.xEuro.filter(pt.x, dtSec, 22.0, 0.35, 2.0);
+      const euroY = this.yEuro.filter(pt.y, dtSec, 22.0, 0.35, 2.0);
+      const smoothP = this.pressureEnabled ? this.pFilter.filter(pt.p, 0.62) : 0.5;
 
       this.streamPoints.push({
-        x: this.emaX,
-        y: this.emaY,
+        x: euroX,
+        y: euroY,
         p: smoothP,
         tx: pt.tx,
         ty: pt.ty,
         t: pt.t,
       });
-
-      // Causal 3-tap micro-polish on second-to-last point so live ink glides smoothly with zero tip wobble
-      const len = this.streamPoints.length;
-      if (len >= 3) {
-        const prev = this.streamPoints[len - 3];
-        const mid = this.streamPoints[len - 2];
-        const cur = this.streamPoints[len - 1];
-        this.streamPoints[len - 2] = {
-          ...mid,
-          x: 0.22 * prev.x + 0.56 * mid.x + 0.22 * cur.x,
-          y: 0.22 * prev.y + 0.56 * mid.y + 0.22 * cur.y,
-        };
-      }
 
       this.renderPoints = this.streamPoints;
       return this.renderPoints;
@@ -540,10 +537,12 @@ export class RealtimeStrokeStabilizer {
     }
 
     // 1% to 99% — True instant real-time smoothing while writing!
-    // Apply lightweight tremor filtering to streamPoints, then run real-time spatial curve fairing
-    // on EVERY accepted move so the user sees the exact smoothness live (zero post-stroke snap!).
+    // Keeps low smoothness (1-10%) crisp and paper-like while ramping into silky curves at higher values.
     const lastStream = this.streamPoints[this.streamPoints.length - 1];
-    const scaledMinDist = Math.max(minWorldDeadzone, Math.min(1.6, this.params.minDist * 0.55) * Math.min(1, this.invScale));
+    const scaledMinDist = Math.max(
+      minWorldDeadzone,
+      Math.min(1.5, this.params.minDist * 0.65) * Math.min(1, this.invScale)
+    );
     if (Math.hypot(pt.x - lastStream.x, pt.y - lastStream.y) < scaledMinDist) {
       return this.renderPoints;
     }
@@ -552,14 +551,26 @@ export class RealtimeStrokeStabilizer {
     const dtSec = rawDt > 0 ? clamp(rawDt, 0.002, 0.06) : 0.008;
     this.lastT = pt.t;
 
-    const euroX = this.xEuro.filter(pt.x, dtSec, Math.max(2.2, this.params.minCutoff * 1.4), Math.max(0.015, this.params.beta * 1.2), 1.5);
-    const euroY = this.yEuro.filter(pt.y, dtSec, Math.max(2.2, this.params.minCutoff * 1.4), Math.max(0.015, this.params.beta * 1.2), 1.5);
+    const euroX = this.xEuro.filter(
+      pt.x,
+      dtSec,
+      Math.max(2.4, this.params.minCutoff),
+      Math.max(0.015, this.params.beta),
+      1.8
+    );
+    const euroY = this.yEuro.filter(
+      pt.y,
+      dtSec,
+      Math.max(2.4, this.params.minCutoff),
+      Math.max(0.015, this.params.beta),
+      1.8
+    );
 
-    const liveEma = clamp(0.45 + 0.35 * (1 - this.smoothness / 100), 0.45, 0.8);
+    const liveEma = this.params.emaWeight;
     this.emaX = this.emaX + (euroX - this.emaX) * liveEma;
     this.emaY = this.emaY + (euroY - this.emaY) * liveEma;
 
-    const smoothP = this.pressureEnabled ? this.pFilter.filter(pt.p, 0.42) : 0.5;
+    const smoothP = this.pressureEnabled ? this.pFilter.filter(pt.p, 0.55) : 0.5;
 
     this.streamPoints.push({
       x: this.emaX,
@@ -570,8 +581,18 @@ export class RealtimeStrokeStabilizer {
       t: pt.t,
     });
 
+    // For dotted/dashed strokes, never re-resample or shift earlier points retroactively;
+    // real-time One-Euro + EMA streamPoints stay smooth while keeping every placed dot/dash locked in place.
+    if (this.appendOnly) {
+      this.renderPoints = this.streamPoints;
+      return this.renderPoints;
+    }
+
     if (this.streamPoints.length <= 2) {
       this.renderPoints = this.streamPoints.map((p) => ({ ...p }));
+    } else if (this.smoothness <= 5) {
+      // At 1-5%, keep live ink razor-sharp with only ultra-light micro-jitter fairing on the last interior point
+      this.renderPoints = applySpatialCurveFairing(this.streamPoints, this.params, true);
     } else {
       // Live arc-length Gaussian + chord fairing: exact smoothness visible immediately while writing!
       this.renderPoints = applySpatialCurveFairing(this.streamPoints, this.params, true);

@@ -68,9 +68,11 @@ import type {
   PageContentData,
   PageMeta,
   PenPreset,
+  PenStrokeStyle,
   PolygonConfig,
   Section,
   SelectedObjectRef,
+  ShapeFillPattern,
   ShapeType,
   StrokeObject,
   TextBoxObject,
@@ -87,9 +89,14 @@ function makeId(prefix: string): string {
 
 function mergePreferences(parsed?: Partial<AppPreferences> | null): AppPreferences {
   if (!parsed) return DEFAULT_PREFERENCES;
+  const laserDurationMs =
+    !parsed.laserDurationMs || parsed.laserDurationMs === 2200
+      ? DEFAULT_PREFERENCES.laserDurationMs
+      : parsed.laserDurationMs;
   return {
     ...DEFAULT_PREFERENCES,
     ...parsed,
+    laserDurationMs,
     // Palm rejection & auto shape recognition are permanently enabled
     palmRejection: true,
     autoShapeRecognition: true,
@@ -155,13 +162,35 @@ export default function App() {
     []
   );
 
+  const buildDefaultToolColors = useCallback(
+    (defaultPenColor: string, presets: PenPreset[]): Record<string, string> => {
+      const highlighterPreset = presets.find((p) => p.tool === 'highlighter');
+      return {
+        pen: defaultPenColor,
+        pencil: defaultPenColor,
+        fountain: defaultPenColor,
+        brush: defaultPenColor,
+        highlighter: highlighterPreset?.color ?? '#FACC15',
+        laser: '#EF4444',
+        shape: defaultPenColor,
+        text: defaultPenColor,
+      };
+    },
+    []
+  );
+
   const [activeTool, setActiveTool] = useState<CanvasToolType>('pen');
   const activeToolRef = useRef<CanvasToolType>('pen');
   activeToolRef.current = activeTool;
   const lastNonEraserToolRef = useRef<CanvasToolType>('pen');
   const lastSizedToolRef = useRef<CanvasToolType>('pen');
+  const lastColoredToolRef = useRef<CanvasToolType>('pen');
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PREFERENCES.penPresets[0].id);
   const [color, setColor] = useState(() => prefs.drawing.defaultPenColor);
+  const toolColorsRef = useRef<Record<string, string>>(
+    buildDefaultToolColors(prefs.drawing.defaultPenColor, prefs.penPresets)
+  );
+  const userCustomizedToolColorsRef = useRef<Set<string>>(new Set());
   const [toolWidths, setToolWidths] = useState<Record<string, number>>(() =>
     buildDefaultToolWidths(prefs.drawing.defaultPenSize, prefs.penPresets)
   );
@@ -172,8 +201,10 @@ export default function App() {
   const [opacity, setOpacity] = useState(() => prefs.drawing.defaultPenOpacity);
   const nonHighlighterOpacityRef = useRef(prefs.drawing.defaultPenOpacity);
   const [pencilTextured, setPencilTextured] = useState(true);
+  const [penStrokeStyle, setPenStrokeStyle] = useState<PenStrokeStyle>('solid');
   const [eraserSize, setEraserSize] = useState(20);
   const [manualShapeType, setManualShapeType] = useState<ShapeType>('rectangle');
+  const [shapeFillPattern, setShapeFillPattern] = useState<ShapeFillPattern>('solid');
   const [polygonConfig, setPolygonConfig] = useState<PolygonConfig>({
     sides: 6,
     regular: true,
@@ -265,7 +296,17 @@ export default function App() {
         if (boot.settings) {
           const merged = mergePreferences(boot.settings);
           setPrefs(merged);
-          setColor(merged.drawing.defaultPenColor);
+          const bootColors = buildDefaultToolColors(merged.drawing.defaultPenColor, merged.penPresets);
+          for (const [k, v] of Object.entries(bootColors)) {
+            if (!userCustomizedToolColorsRef.current.has(k)) {
+              toolColorsRef.current[k] = v;
+            }
+          }
+          const currentToolKey =
+            activeToolRef.current in toolColorsRef.current
+              ? activeToolRef.current
+              : lastColoredToolRef.current;
+          setColor(toolColorsRef.current[currentToolKey] ?? merged.drawing.defaultPenColor);
           const bootWidths = buildDefaultToolWidths(merged.drawing.defaultPenSize, merged.penPresets);
           setToolWidths(bootWidths);
           toolWidthsRef.current = bootWidths;
@@ -704,6 +745,13 @@ export default function App() {
 
   // --- Color & Pen Preset Helpers ---
   const handleChangeColor = useCallback((hex: string) => {
+    const targetTool =
+      activeToolRef.current in toolColorsRef.current
+        ? activeToolRef.current
+        : lastColoredToolRef.current;
+    lastColoredToolRef.current = targetTool;
+    toolColorsRef.current[targetTool] = hex;
+    userCustomizedToolColorsRef.current.add(targetTool);
     setColor(hex);
     setActivePresetId(null);
     setPrefs((prev) => ({
@@ -770,6 +818,10 @@ export default function App() {
         prev.length > 0 && prev.every((r) => r.kind === 'text') ? [] : prev
       );
     }
+    if (tool in toolColorsRef.current) {
+      lastColoredToolRef.current = tool;
+      setColor(toolColorsRef.current[tool]);
+    }
     if (tool in toolWidthsRef.current) {
       lastSizedToolRef.current = tool;
       setSize(toolWidthsRef.current[tool]);
@@ -795,6 +847,11 @@ export default function App() {
     setActiveTool(preset.tool);
     lastNonEraserToolRef.current = preset.tool;
     setActivePresetId(preset.id);
+    if (preset.tool in toolColorsRef.current) {
+      lastColoredToolRef.current = preset.tool;
+      toolColorsRef.current[preset.tool] = preset.color;
+      userCustomizedToolColorsRef.current.add(preset.tool);
+    }
     setColor(preset.color);
     // Preserve this tool's independent workspace width until the user explicitly changes it
     if (preset.tool in toolWidthsRef.current) {
@@ -1645,7 +1702,22 @@ export default function App() {
       patch.backgroundColor.toLowerCase() !== activePage.backgroundColor.toLowerCase()
     ) {
       const nextBg = patch.backgroundColor;
-      setColor((prevColor) => adaptInkColorForCanvas(prevColor, nextBg));
+      for (const toolKey of Object.keys(toolColorsRef.current)) {
+        if (toolKey === 'laser' || toolKey === 'highlighter') continue;
+        if (userCustomizedToolColorsRef.current.has(toolKey)) continue;
+        toolColorsRef.current[toolKey] = adaptInkColorForCanvas(toolColorsRef.current[toolKey], nextBg);
+      }
+      const activeColorKey =
+        activeToolRef.current in toolColorsRef.current
+          ? activeToolRef.current
+          : lastColoredToolRef.current;
+      if (
+        activeColorKey !== 'laser' &&
+        activeColorKey !== 'highlighter' &&
+        !userCustomizedToolColorsRef.current.has(activeColorKey)
+      ) {
+        setColor(toolColorsRef.current[activeColorKey]);
+      }
 
       let contentChanged = false;
       const nextStrokes = activeContent.strokes.map((st) => {
@@ -1683,25 +1755,65 @@ export default function App() {
     setHistoryTick((t) => t + 1);
   };
 
-  // Ensure active pen color stays visible when switching between light and dark pages
+  // Ensure uncustomized default pen colors stay visible when switching between light and dark pages,
+  // while strictly preserving any color the user explicitly picked for a pen during this session.
   useEffect(() => {
     if (!activePage?.backgroundColor) return;
-    setColor((prevColor) => adaptInkColorForCanvas(prevColor, activePage.backgroundColor));
+    const bg = activePage.backgroundColor;
+    for (const toolKey of Object.keys(toolColorsRef.current)) {
+      if (toolKey === 'laser' || toolKey === 'highlighter') continue;
+      if (userCustomizedToolColorsRef.current.has(toolKey)) continue;
+      toolColorsRef.current[toolKey] = adaptInkColorForCanvas(toolColorsRef.current[toolKey], bg);
+    }
+    const activeColorKey =
+      activeToolRef.current in toolColorsRef.current
+        ? activeToolRef.current
+        : lastColoredToolRef.current;
+    if (
+      activeColorKey !== 'laser' &&
+      activeColorKey !== 'highlighter' &&
+      !userCustomizedToolColorsRef.current.has(activeColorKey)
+    ) {
+      setColor(toolColorsRef.current[activeColorKey]);
+    }
   }, [activePage?.id, activePage?.backgroundColor]);
 
   const handleToggleTheme = () => {
     const nextTheme = prefs.theme === 'dark' ? 'light' : 'dark';
     setPrefs((prev) => ({ ...prev, theme: nextTheme }));
+    const activeColorKey =
+      activeToolRef.current in toolColorsRef.current
+        ? activeToolRef.current
+        : lastColoredToolRef.current;
+    const canAdaptActive =
+      activeColorKey !== 'laser' &&
+      activeColorKey !== 'highlighter' &&
+      !userCustomizedToolColorsRef.current.has(activeColorKey);
+
     // Smoothly adapt default ink & default paper contrast when flipping Light/Dark mode
     if (nextTheme === 'light') {
-      if (['#F5F0E6', '#F5F4EE', '#F1F5F9', '#FFFFFF'].includes(color.toUpperCase())) {
+      for (const toolKey of Object.keys(toolColorsRef.current)) {
+        if (toolKey === 'laser' || toolKey === 'highlighter') continue;
+        if (userCustomizedToolColorsRef.current.has(toolKey)) continue;
+        if (['#F5F0E6', '#F5F4EE', '#F1F5F9', '#FFFFFF'].includes(toolColorsRef.current[toolKey].toUpperCase())) {
+          toolColorsRef.current[toolKey] = '#111111';
+        }
+      }
+      if (canAdaptActive && ['#F5F0E6', '#F5F4EE', '#F1F5F9', '#FFFFFF'].includes(color.toUpperCase())) {
         setColor('#111111');
       }
       if (activePage && ['#1A221F', '#141918', '#121716', '#1C2126', '#13171D', '#0E1117'].includes(activePage.backgroundColor.toUpperCase())) {
         handleUpdatePaper({ backgroundColor: '#F5F0E6' });
       }
     } else {
-      if (['#1A2420', '#0F172A', '#0F1115', '#111111', '#000000'].includes(color.toUpperCase())) {
+      for (const toolKey of Object.keys(toolColorsRef.current)) {
+        if (toolKey === 'laser' || toolKey === 'highlighter') continue;
+        if (userCustomizedToolColorsRef.current.has(toolKey)) continue;
+        if (['#1A2420', '#0F172A', '#0F1115', '#111111', '#000000'].includes(toolColorsRef.current[toolKey].toUpperCase())) {
+          toolColorsRef.current[toolKey] = '#FFFFFF';
+        }
+      }
+      if (canAdaptActive && ['#1A2420', '#0F172A', '#0F1115', '#111111', '#000000'].includes(color.toUpperCase())) {
         setColor('#FFFFFF');
       }
       if (activePage && ['#F5F0E6', '#FFFFFF', '#FAF8F5', '#F4F6F9'].includes(activePage.backgroundColor.toUpperCase())) {
@@ -2029,6 +2141,7 @@ export default function App() {
         theme={prefs.theme}
         manualShapeType={manualShapeType}
         polygonConfig={polygonConfig}
+        shapeFillPattern={shapeFillPattern}
         isShapeToolActive={activeTool === 'shape'}
         onGoHome={handleGoHome}
         onTogglePagesDrawer={() => setPagesDrawerOpen((v) => !v)}
@@ -2061,6 +2174,7 @@ export default function App() {
           setManualShapeType('polygon');
           handleSelectTool('shape');
         }}
+        onChangeShapeFillPattern={setShapeFillPattern}
         onTriggerImageUpload={() => fileInputRef.current?.click()}
         onSelectZoom={(nextScale) => {
           if (zoomLocked) {
@@ -2152,6 +2266,7 @@ export default function App() {
               zoomLocked={zoomLocked}
               onViewportChange={setViewport}
               activeTool={activeTool}
+              penStrokeStyle={penStrokeStyle}
               color={color}
               size={size}
               opacity={opacity}
@@ -2166,6 +2281,7 @@ export default function App() {
               manualShapeType={manualShapeType}
               polygonConfig={polygonConfig}
               shapeFillColor="transparent"
+              shapeFillPattern={shapeFillPattern}
               snapToGrid={snapToGrid}
               theme={prefs.theme}
               selectedRefs={selectedRefs}
@@ -2227,6 +2343,18 @@ export default function App() {
                 };
                 handleCommitContent(next, 'Fill Shape');
               }}
+              onPatternShape={(pattern) => {
+                const idSet = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
+                const next: PageContentData = {
+                  ...activeContent,
+                  shapes: activeContent.shapes.map((s) =>
+                    idSet.has(`shape:${s.id}`)
+                      ? { ...s, fillPattern: pattern !== 'solid' ? pattern : undefined }
+                      : s
+                  ),
+                };
+                handleCommitContent(next, 'Shape Hatching');
+              }}
               onChangeOpacity={(nextOpacity) => {
                 const clamped = Math.max(0.1, Math.min(1, nextOpacity));
                 const idSet = new Set(selectedRefs.map((r) => `${r.kind}:${r.id}`));
@@ -2277,6 +2405,7 @@ export default function App() {
             {/* TOP-RIGHT CONCEPTS-STYLE COMBINED PEN & RADIAL COLOR WHEEL */}
             <RadialToolWheel
               activeTool={activeTool}
+              penStrokeStyle={penStrokeStyle}
               activePresetId={activePresetId}
               penPresets={prefs.penPresets}
               color={color}
@@ -2293,6 +2422,7 @@ export default function App() {
               favoriteColors={prefs.favoriteColors}
               customColors={prefs.customColors}
               onSelectTool={handleSelectTool}
+              onChangePenStrokeStyle={setPenStrokeStyle}
               onSelectPreset={handleSelectPreset}
               onChangeColor={handleChangeColor}
               onChangeSize={handleChangeSize}
@@ -2592,7 +2722,13 @@ export default function App() {
             onUpdatePaper={handleUpdatePaper}
             onChange={handleUpdateDrawingSettings}
             onRestoreDefaults={() => {
-              setColor(DEFAULT_DRAWING_SETTINGS.defaultPenColor);
+              userCustomizedToolColorsRef.current.clear();
+              const resetColors = buildDefaultToolColors(
+                DEFAULT_DRAWING_SETTINGS.defaultPenColor,
+                prefs.penPresets
+              );
+              toolColorsRef.current = resetColors;
+              setColor(resetColors[activeToolRef.current] ?? DEFAULT_DRAWING_SETTINGS.defaultPenColor);
               const resetWidths = buildDefaultToolWidths(
                 DEFAULT_DRAWING_SETTINGS.defaultPenSize,
                 prefs.penPresets

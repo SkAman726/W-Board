@@ -18,6 +18,7 @@ import type {
   BoundingBox,
   ImageObject,
   SelectedObjectRef,
+  ShapeFillPattern,
   ShapeObject,
   StrokeObject,
   ViewportTransform,
@@ -46,6 +47,7 @@ interface SelectionBarProps {
   onRecolor: (hex: string) => void;
   onResizeStroke: (size: number) => void;
   onFillShape: (fill: string) => void;
+  onPatternShape?: (pattern: ShapeFillPattern) => void;
   onChangeOpacity: (opacity: number) => void;
   onDuplicate: () => void;
   onRotate: (deg: number) => void;
@@ -70,6 +72,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
   onRecolor,
   onResizeStroke,
   onFillShape,
+  onPatternShape,
   onChangeOpacity,
   onDuplicate,
   onRotate,
@@ -276,6 +279,31 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                         </button>
                       ))}
                     </div>
+                    {onPatternShape && (
+                      <div className="pt-1.5 space-y-1">
+                        <div className="text-[10px] font-medium uppercase tracking-wider text-[#6B7870] dark:text-[#8E9B93]">
+                          Hatching
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              { id: 'solid' as const, label: 'None' },
+                              { id: 'hatch' as const, label: 'Hatch' },
+                              { id: 'cross-hatch' as const, label: 'Cross' },
+                            ] as const
+                          ).map((pat) => (
+                            <button
+                              key={pat.id}
+                              type="button"
+                              onClick={() => onPatternShape(pat.id)}
+                              className="py-1 rounded-md text-[10px] font-medium bg-[#EFE9DC] dark:bg-[#24312C] text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#1E3B2F] dark:hover:bg-[#C8B48A] hover:text-[#F5F0E6] dark:hover:text-[#141918] transition-colors"
+                            >
+                              {pat.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
