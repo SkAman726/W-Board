@@ -13,11 +13,11 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ visible }) => {
           key="app-loading-screen"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.4, ease: 'easeOut' } }}
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F5F0E6] dark:bg-[#141918] select-none"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-th-bg text-th-fg select-none"
         >
           {/* Centered Still Brand Logo with Rounded Edges */}
           <div className="flex flex-col items-center">
-            <div className="relative flex items-center justify-center w-24 h-24 rounded-3xl overflow-hidden bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2C3A35] shadow-[0_18px_48px_rgba(20,25,24,0.14)] dark:shadow-[0_20px_56px_rgba(0,0,0,0.55)]">
+            <div className="relative flex items-center justify-center w-24 h-24 rounded-3xl overflow-hidden bg-th-surface border border-th-border shadow-xl th-card">
               <img
                 src="/logo.png"
                 alt="W Board Logo"
@@ -33,18 +33,18 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ visible }) => {
             </div>
 
             <div className="mt-5 text-center">
-              <h1 className="text-lg font-semibold tracking-tight text-[#1A2420] dark:text-[#F5F0E6]">
+              <h1 className="text-lg font-semibold tracking-tight text-th-fg">
                 W Board
               </h1>
-              <p className="mt-1 text-xs text-[#647168] dark:text-[#8E9B92]">
+              <p className="mt-1 text-xs text-th-muted">
                 Preparing your canvas...
               </p>
             </div>
 
             {/* Sleek indeterminate loading track */}
-            <div className="mt-5 w-44 h-1 rounded-full bg-[#DFD7C5] dark:bg-[#24302C] overflow-hidden relative">
+            <div className="mt-5 w-44 h-1 rounded-full bg-th-border overflow-hidden relative">
               <motion.div
-                className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-gradient-to-r from-[#7F8C6A] via-[#C8B48A] to-[#7F8C6A]"
+                className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-th-accent"
                 initial={{ x: '-100%' }}
                 animate={{ x: '220%' }}
                 transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}

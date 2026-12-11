@@ -172,766 +172,760 @@ export const Sidebar: React.FC<SidebarProps> = ({
             animate={{ x: 0 }}
             exit={{ x: '-100%' }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-y-0 left-0 w-[284px] max-w-[85vw] h-full flex flex-col bg-[#FCFBF8] dark:bg-[#19211F] border-r border-[#DFD7C5] dark:border-[#283430] shadow-2xl select-none z-50"
+            className="fixed inset-y-0 left-0 w-[284px] max-w-[85vw] h-full flex flex-col bg-th-sidebar border-r border-th-border shadow-2xl select-none z-50"
           >
             {/* Drawer Header */}
-            <div className="h-10 px-3 flex items-center justify-between border-b border-[#DFD7C5] dark:border-[#26322E] shrink-0">
-              <span className="text-xs font-semibold tracking-wide text-[#1A2420] dark:text-[#F5F0E6]">
+            <div className="h-10 px-3 flex items-center justify-between bg-th-header text-th-header-fg border-b border-th-header-border shrink-0">
+              <span className="text-xs font-semibold tracking-wide">
                 Pages &amp; Notebooks
               </span>
               <button
                 type="button"
                 onClick={onClose}
                 title="Close drawer"
-                className="p-1 rounded-md text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] transition-colors"
+                className="p-1 rounded-md text-th-header-muted hover:text-th-header-fg hover:bg-th-header-hover transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Workspace Switcher */}
-            <div className="p-3 border-b border-[#DFD7C5] dark:border-[#26322E] relative">
-            <button
-              type="button"
-              onClick={() => setWsDropdownOpen((v) => !v)}
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#F5F0E6] dark:bg-[#212C28] hover:bg-[#EAE2D1] dark:hover:bg-[#293631] transition-colors text-left"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Layers className="w-4 h-4 text-[#1E3B2F] dark:text-[#C8B48A] shrink-0" />
-                <span className="text-sm font-semibold truncate text-[#1A2420] dark:text-[#F5F0E6]">
-                  {activeWs?.name || 'Workspace'}
-                </span>
-              </div>
-              <ChevronDown className={`w-4 h-4 text-[#7A877E] shrink-0 transition-transform duration-200 ${wsDropdownOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            <AnimatePresence>
-              {wsDropdownOpen && (
-                <motion.div
-                  key="ws-dropdown"
-                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                  transition={{ duration: 0.15, ease: 'easeOut' }}
-                  className="absolute left-3 right-3 top-14 bg-[#FCFBF8] dark:bg-[#1D2724] border border-[#DFD7C5] dark:border-[#31403A] rounded-lg shadow-xl p-2 z-40 space-y-1.5"
-                >
-            <div className="px-2 py-1 text-xs font-medium text-[#647268] dark:text-[#96A29A]">
-              Workspaces
-            </div>
-            {workspaces.map((ws) => (
-              <div key={ws.id} className="flex items-center justify-between gap-1">
-                {editingWsId === ws.id ? (
-                  <input
-                    autoFocus
-                    value={editingWsText}
-                    onChange={(e) => setEditingWsText(e.target.value)}
-                    onBlur={() => {
-                      if (editingWsText.trim()) onRenameWorkspace(ws.id, editingWsText.trim());
-                      setEditingWsId(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        if (editingWsText.trim()) onRenameWorkspace(ws.id, editingWsText.trim());
-                        setEditingWsId(null);
-                      }
-                    }}
-                    className="flex-1 px-2 py-1 text-xs rounded bg-[#F5F0E6] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] outline-none border border-[#7F8C6A]"
-                  />
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectWorkspace(ws.id);
-                        setWsDropdownOpen(false);
-                      }}
-                      className={`flex-1 text-left px-2 py-1.5 rounded text-xs font-medium truncate transition-colors ${
-                        ws.id === activeWorkspaceId
-                          ? 'bg-[#1E3B2F]/12 dark:bg-[#2B3A34] text-[#1E3B2F] dark:text-[#DFCFA8]'
-                          : 'text-[#3F4D45] dark:text-[#CBD3CD] hover:bg-[#EFE9DC] dark:hover:bg-[#25322E]'
-                      }`}
-                    >
-                      {ws.name}
-                    </button>
-                    <button
-                      type="button"
-                      title="Rename workspace"
-                      onClick={() => {
-                        setEditingWsId(ws.id);
-                        setEditingWsText(ws.name);
-                      }}
-                      className="p-1 text-[#7A877E] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                  </>
-                )}
-              </div>
-            ))}
-            <div className="pt-1.5 border-t border-[#DFD7C5] dark:border-[#2B3733] flex gap-1.5">
-              <input
-                value={newWsName}
-                onChange={(e) => setNewWsName(e.target.value)}
-                placeholder="New workspace..."
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && newWsName.trim()) {
-                    onCreateWorkspace(newWsName.trim());
-                    setNewWsName('');
-                    setWsDropdownOpen(false);
-                  }
-                }}
-                className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-[#F5F0E6] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#31403A] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A]"
-              />
+            <div className="p-3 border-b border-th-border relative">
               <button
                 type="button"
-                onClick={() => {
-                  if (newWsName.trim()) {
-                    onCreateWorkspace(newWsName.trim());
-                    setNewWsName('');
-                    setWsDropdownOpen(false);
-                  }
-                }}
-                className="px-2 py-1 rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] text-xs font-medium hover:opacity-90 whitespace-nowrap shrink-0"
+                onClick={() => setWsDropdownOpen((v) => !v)}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-th-surface-2 hover:bg-th-hover border border-th-border/80 transition-colors text-left"
               >
-                Add
-              </button>
-            </div>
-              </motion.div>
-            )}
-            </AnimatePresence>
-      </div>
-
-      {/* Scrollable Hierarchy Tree */}
-      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
-        {/* NOTEBOOKS */}
-        <section>
-          <div className="flex items-center justify-between px-1.5 mb-2">
-            <span className="text-xs font-semibold text-[#647268] dark:text-[#96A29A]">
-              Notebooks
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowNewNotebook((v) => !v)}
-              title="New Notebook"
-              className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {showNewNotebook && (
-            <div className="mb-2.5 p-2.5 rounded-lg bg-[#F5F0E6] dark:bg-[#202A27] border border-[#DFD7C5] dark:border-[#2F3D38] space-y-2">
-              <input
-                autoFocus
-                value={nbName}
-                onChange={(e) => setNbName(e.target.value)}
-                placeholder="Notebook title"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && nbName.trim()) {
-                    onCreateNotebook(nbName.trim(), nbColor, nbIcon);
-                    setNbName('');
-                    setShowNewNotebook(false);
-                  }
-                }}
-                className="w-full px-2 py-1.5 text-xs rounded bg-[#FCFBF8] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#31403A] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A]"
-              />
-              <div className="flex items-center gap-1 flex-wrap">
-                {NOTEBOOK_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setNbColor(c)}
-                    className={`w-4 h-4 rounded-full transition-transform ${
-                      nbColor === c ? 'ring-2 ring-offset-1 ring-[#C8B48A] dark:ring-offset-[#202A27] scale-110' : ''
-                    }`}
-                    style={{ backgroundColor: c }}
-                  />
-                ))}
-              </div>
-              <div className="flex items-center gap-1 flex-wrap">
-                {NOTEBOOK_ICONS.slice(0, 8).map((ic) => (
-                  <button
-                    key={ic}
-                    type="button"
-                    onClick={() => setNbIcon(ic)}
-                    className={`w-6 h-6 rounded text-xs flex items-center justify-center ${
-                      nbIcon === ic
-                        ? 'bg-[#C8B48A]/25 ring-1 ring-[#C8B48A]'
-                        : 'hover:bg-[#E4DCCB] dark:hover:bg-[#2A3732]'
-                    }`}
-                  >
-                    {ic}
-                  </button>
-                ))}
-              </div>
-              <div className="flex justify-end gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowNewNotebook(false)}
-                  className="px-2 py-1 text-xs text-[#647268] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (nbName.trim()) {
-                      onCreateNotebook(nbName.trim(), nbColor, nbIcon);
-                      setNbName('');
-                      setShowNewNotebook(false);
-                    }
-                  }}
-                  className="px-2.5 py-1 text-xs font-medium rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] hover:opacity-90"
-                >
-                  Create
-                </button>
-              </div>
-            </div>
-          )}
-
-          {wsNotebooks.length === 0 ? (
-            <div className="px-2.5 py-4 text-center rounded-lg border border-dashed border-[#DFD7C5] dark:border-[#2C3934] space-y-2">
-              <BookOpen className="w-5 h-5 mx-auto text-[#7A877E]" />
-              <p className="text-xs text-[#647268] dark:text-[#96A29A]">No notebooks in this workspace</p>
-              <button
-                type="button"
-                onClick={() => setShowNewNotebook(true)}
-                className="px-2.5 py-1 text-xs font-medium rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] hover:opacity-90"
-              >
-                Create Notebook
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-0.5">
-              {wsNotebooks.map((nb) => {
-                const isActive = nb.id === activeNotebookId;
-                const isEditing = editingItem?.kind === 'notebook' && editingItem.id === nb.id;
-                return (
-                  <div key={nb.id} className="relative group">
-                    {isEditing ? (
-                      <div className="p-2 rounded-lg bg-[#F5F0E6] dark:bg-[#202A27] border border-[#7F8C6A] space-y-1.5">
-                        <input
-                          autoFocus
-                          value={editingItem.value}
-                          onChange={(e) => setEditingItem({ ...editingItem, value: e.target.value })}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitInlineEdit();
-                            if (e.key === 'Escape') setEditingItem(null);
-                          }}
-                          className="w-full px-2 py-1 text-xs rounded bg-[#FCFBF8] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
-                        />
-                        <div className="flex items-center gap-1">
-                          {NOTEBOOK_COLORS.map((c) => (
-                            <button
-                              key={c}
-                              type="button"
-                              onClick={() => setEditingItem({ ...editingItem, color: c })}
-                              className={`w-3.5 h-3.5 rounded-full ${
-                                editingItem.color === c ? 'ring-2 ring-[#C8B48A]' : ''
-                              }`}
-                              style={{ backgroundColor: c }}
-                            />
-                          ))}
-                        </div>
-                        <div className="flex justify-end gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setEditingItem(null)}
-                            className="px-2 py-0.5 text-xs text-[#647268]"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={commitInlineEdit}
-                            className="px-2 py-0.5 text-xs rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]"
-                          >
-                            Save
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div
-                        className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                          isActive
-                            ? 'bg-[#E6DEC9] dark:bg-[#283631] text-[#1A2420] dark:text-[#F5F0E6] font-medium'
-                            : 'text-[#3F4D45] dark:text-[#C5CFC8] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29]'
-                        }`}
-                        onClick={() => onSelectNotebook(nb.id)}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-5 h-5 rounded flex items-center justify-center text-xs shrink-0"
-                            style={{ backgroundColor: `${nb.color}22`, color: nb.color }}
-                          >
-                            {nb.icon}
-                          </span>
-                          <span className="text-sm truncate">{nb.name}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMenuId(openMenuId === `nb:${nb.id}` ? null : `nb:${nb.id}`);
-                          }}
-                          className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-[#DFD7C5] dark:hover:bg-[#31403A] text-[#7A877E] transition-opacity"
-                        >
-                          <MoreHorizontal className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-
-                    {openMenuId === `nb:${nb.id}` && (
-                      <div className="absolute right-1 top-8 w-36 bg-[#FCFBF8] dark:bg-[#1D2724] border border-[#DFD7C5] dark:border-[#31403A] rounded-lg shadow-xl py-1 z-40 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingItem({
-                              kind: 'notebook',
-                              id: nb.id,
-                              value: nb.name,
-                              color: nb.color,
-                              icon: nb.icon,
-                            });
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E] text-[#2A3831] dark:text-[#E5E0D5]"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" /> Rename / Style
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDuplicateNotebook(nb.id);
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E] text-[#2A3831] dark:text-[#E5E0D5]"
-                        >
-                          <Copy className="w-3.5 h-3.5" /> Duplicate
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDeleteNotebook(nb.id);
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" /> Delete
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* SECTIONS */}
-        {activeNotebookId && (
-          <section className="pt-3 border-t border-[#DFD7C5] dark:border-[#26322E]">
-            <div className="flex items-center justify-between px-1.5 mb-2">
-              <span className="text-xs font-semibold text-[#647268] dark:text-[#96A29A]">
-                Sections
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowNewSection((v) => !v)}
-                title="New Section"
-                className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {showNewSection && (
-              <div className="mb-2.5 p-2.5 rounded-lg bg-[#F5F0E6] dark:bg-[#202A27] border border-[#DFD7C5] dark:border-[#2F3D38] space-y-2">
-                <input
-                  autoFocus
-                  value={secName}
-                  onChange={(e) => setSecName(e.target.value)}
-                  placeholder="Section name"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && secName.trim()) {
-                      onCreateSection(secName.trim(), secColor, secIcon);
-                      setSecName('');
-                      setShowNewSection(false);
-                    }
-                  }}
-                  className="w-full px-2 py-1.5 text-xs rounded bg-[#FCFBF8] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#31403A] text-[#1A2420] dark:text-[#F5F0E6] outline-none focus:border-[#7F8C6A]"
-                />
-                <div className="flex items-center gap-1 flex-wrap">
-                  {NOTEBOOK_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setSecColor(c)}
-                      className={`w-4 h-4 rounded-full ${
-                        secColor === c ? 'ring-2 ring-offset-1 ring-[#C8B48A] dark:ring-offset-[#202A27]' : ''
-                      }`}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
+                <div className="flex items-center gap-2 min-w-0">
+                  <Layers className="w-4 h-4 text-th-accent shrink-0" />
+                  <span className="text-sm font-semibold truncate text-th-fg">
+                    {activeWs?.name || 'Workspace'}
+                  </span>
                 </div>
-                <div className="flex justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowNewSection(false)}
-                    className="px-2 py-1 text-xs text-[#647268]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (secName.trim()) {
-                        onCreateSection(secName.trim(), secColor, secIcon);
-                        setSecName('');
-                        setShowNewSection(false);
-                      }
-                    }}
-                    className="px-2.5 py-1 text-xs font-medium rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] hover:opacity-90"
-                  >
-                    Add
-                  </button>
-                </div>
-              </div>
-            )}
+                <ChevronDown className={`w-4 h-4 text-th-muted shrink-0 transition-transform duration-200 ${wsDropdownOpen ? 'rotate-180' : ''}`} />
+              </button>
 
-            {nbSections.length === 0 ? (
-              <div className="px-2 py-3 text-center text-xs text-[#647268] dark:text-[#96A29A]">
-                No sections yet.{' '}
-                <button
-                  type="button"
-                  onClick={() => setShowNewSection(true)}
-                  className="text-[#1E3B2F] dark:text-[#C8B48A] hover:underline font-medium"
-                >
-                  Add section
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-0.5">
-                {nbSections.map((sec, idx) => {
-                  const isActive = sec.id === activeSectionId;
-                  const isEditing = editingItem?.kind === 'section' && editingItem.id === sec.id;
-                  return (
-                    <div key={sec.id} className="relative group">
-                      {isEditing ? (
-                        <input
-                          autoFocus
-                          value={editingItem.value}
-                          onChange={(e) => setEditingItem({ ...editingItem, value: e.target.value })}
-                          onBlur={commitInlineEdit}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitInlineEdit();
-                            if (e.key === 'Escape') setEditingItem(null);
-                          }}
-                          className="w-full px-2 py-1.5 text-xs rounded bg-[#F5F0E6] dark:bg-[#141A18] border border-[#7F8C6A] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
-                        />
-                      ) : (
-                        <div
-                          onClick={() => onSelectSection(sec.id)}
-                          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                            isActive
-                              ? 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#1A2420] dark:text-[#F5F0E6] font-medium'
-                              : 'text-[#546259] dark:text-[#9AA69E] hover:bg-[#F5F0E6] dark:hover:bg-[#1E2824]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className="w-2 h-2 rounded-sm shrink-0"
-                              style={{ backgroundColor: sec.color }}
-                            />
-                            <span className="text-xs">{sec.icon}</span>
-                            <span className="text-sm truncate">{sec.name}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setOpenMenuId(openMenuId === `sec:${sec.id}` ? null : `sec:${sec.id}`);
-                            }}
-                            className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-[#DFD7C5] dark:hover:bg-[#31403A] text-[#7A877E]"
-                          >
-                            <MoreHorizontal className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-
-                      {openMenuId === `sec:${sec.id}` && (
-                        <div className="absolute right-1 top-8 w-36 bg-[#FCFBF8] dark:bg-[#1D2724] border border-[#DFD7C5] dark:border-[#31403A] rounded-lg shadow-xl py-1 z-40 text-xs text-[#2A3831] dark:text-[#E5E0D5]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingItem({
-                                kind: 'section',
-                                id: sec.id,
-                                value: sec.name,
-                                color: sec.color,
-                                icon: sec.icon,
-                              });
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" /> Rename
-                          </button>
-                          {idx > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onReorderSection(sec.id, -1);
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
-                            >
-                              <ArrowUp className="w-3.5 h-3.5" /> Move Up
-                            </button>
-                          )}
-                          {idx < nbSections.length - 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onReorderSection(sec.id, 1);
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
-                            >
-                              <ArrowDown className="w-3.5 h-3.5" /> Move Down
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onDeleteSection(sec.id);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" /> Delete
-                          </button>
-                        </div>
-                      )}
+              <AnimatePresence>
+                {wsDropdownOpen && (
+                  <motion.div
+                    key="ws-dropdown"
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.15, ease: 'easeOut' }}
+                    className="absolute left-3 right-3 top-14 bg-th-surface border border-th-border rounded-lg shadow-xl th-card p-2 z-40 space-y-1.5"
+                  >
+                    <div className="px-2 py-1 text-xs font-medium text-th-muted">
+                      Workspaces
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* PAGES & SUBPAGES */}
-        {activeSectionId && (
-          <section className="pt-3 border-t border-[#DFD7C5] dark:border-[#26322E]">
-            <div className="flex items-center justify-between px-1.5 mb-2">
-              <span className="text-xs font-semibold text-[#647268] dark:text-[#96A29A]">
-                Pages
-              </span>
-              <button
-                type="button"
-                onClick={() => onCreatePage()}
-                title="New Page"
-                className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] text-[#647268] dark:text-[#96A29A] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] transition-colors"
-              >
-                <FilePlus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {rootPages.length === 0 ? (
-              <div className="px-2 py-4 text-center rounded-lg border border-dashed border-[#DFD7C5] dark:border-[#2C3934] space-y-2">
-                <p className="text-xs text-[#647268] dark:text-[#96A29A]">Empty section</p>
-                <button
-                  type="button"
-                  onClick={() => onCreatePage()}
-                  className="px-2.5 py-1 text-xs font-medium rounded bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918] hover:opacity-90"
-                >
-                  New Page
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-0.5">
-                {rootPages.map((page, idx) => {
-                  const subpages = getSubpages(page.id);
-                  const isExpanded = expandedParents[page.id] !== false;
-                  const renderPageRow = (p: PageMeta, isSub: boolean, listIdx: number, listLen: number) => {
-                    const isActive = p.id === activePageId;
-                    const isEditing = editingItem?.kind === 'page' && editingItem.id === p.id;
-                    return (
-                      <div key={p.id} className="relative group">
-                        {isEditing ? (
+                    {workspaces.map((ws) => (
+                      <div key={ws.id} className="flex items-center justify-between gap-1">
+                        {editingWsId === ws.id ? (
                           <input
                             autoFocus
-                            value={editingItem.value}
-                            onChange={(e) => setEditingItem({ ...editingItem, value: e.target.value })}
-                            onBlur={commitInlineEdit}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') commitInlineEdit();
-                              if (e.key === 'Escape') setEditingItem(null);
+                            value={editingWsText}
+                            onChange={(e) => setEditingWsText(e.target.value)}
+                            onBlur={() => {
+                              if (editingWsText.trim()) onRenameWorkspace(ws.id, editingWsText.trim());
+                              setEditingWsId(null);
                             }}
-                            className={`w-full px-2 py-1.5 text-xs rounded bg-[#F5F0E6] dark:bg-[#141A18] border border-[#7F8C6A] text-[#1A2420] dark:text-[#F5F0E6] outline-none ${
-                              isSub ? 'ml-4' : ''
-                            }`}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                if (editingWsText.trim()) onRenameWorkspace(ws.id, editingWsText.trim());
+                                setEditingWsId(null);
+                              }
+                            }}
+                            className="flex-1 px-2 py-1 text-xs rounded bg-th-surface-2 text-th-fg outline-none border border-th-accent"
                           />
                         ) : (
-                          <div
-                            onClick={() => {
-                              onSelectPage(p.id);
-                              onClose();
-                            }}
-                            className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                              isSub ? 'pl-6' : ''
-                            } ${
-                              isActive
-                                ? 'bg-[#1E3B2F] dark:bg-[#2B3B35] text-[#F5F0E6] font-semibold border border-[#2F5243]/30 dark:border-[#3D524A]'
-                                : 'text-[#3F4D45] dark:text-[#C5CFC8] hover:bg-[#EFE9DC] dark:hover:bg-[#222D29]'
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectWorkspace(ws.id);
+                                setWsDropdownOpen(false);
+                              }}
+                              className={`flex-1 text-left px-2 py-1.5 rounded text-xs font-medium truncate transition-colors ${
+                                ws.id === activeWorkspaceId
+                                  ? 'bg-th-accent text-th-accent-fg'
+                                  : 'text-th-fg-2 hover:bg-th-hover'
+                              }`}
+                            >
+                              {ws.name}
+                            </button>
+                            <button
+                              type="button"
+                              title="Rename workspace"
+                              onClick={() => {
+                                setEditingWsId(ws.id);
+                                setEditingWsText(ws.name);
+                              }}
+                              className="p-1 text-th-muted hover:text-th-fg"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ))}
+                    <div className="pt-1.5 border-t border-th-border flex gap-1.5">
+                      <input
+                        value={newWsName}
+                        onChange={(e) => setNewWsName(e.target.value)}
+                        placeholder="New workspace..."
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && newWsName.trim()) {
+                            onCreateWorkspace(newWsName.trim());
+                            setNewWsName('');
+                            setWsDropdownOpen(false);
+                          }
+                        }}
+                        className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-th-surface-2 border border-th-border text-th-fg outline-none focus:border-th-accent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (newWsName.trim()) {
+                            onCreateWorkspace(newWsName.trim());
+                            setNewWsName('');
+                            setWsDropdownOpen(false);
+                          }
+                        }}
+                        className="px-2 py-1 rounded bg-th-accent text-th-accent-fg text-xs font-medium hover:bg-th-accent-hover whitespace-nowrap shrink-0"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Scrollable Hierarchy Tree */}
+            <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
+              {/* NOTEBOOKS */}
+              <section>
+                <div className="flex items-center justify-between px-1.5 mb-2">
+                  <span className="text-xs font-semibold text-th-muted">Notebooks</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewNotebook((v) => !v)}
+                    title="New Notebook"
+                    className="p-1 rounded hover:bg-th-hover text-th-muted hover:text-th-fg transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {showNewNotebook && (
+                  <div className="mb-2.5 p-2.5 rounded-lg bg-th-surface-2 border border-th-border space-y-2">
+                    <input
+                      autoFocus
+                      value={nbName}
+                      onChange={(e) => setNbName(e.target.value)}
+                      placeholder="Notebook title"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && nbName.trim()) {
+                          onCreateNotebook(nbName.trim(), nbColor, nbIcon);
+                          setNbName('');
+                          setShowNewNotebook(false);
+                        }
+                      }}
+                      className="w-full px-2 py-1.5 text-xs rounded bg-th-surface border border-th-border text-th-fg outline-none focus:border-th-accent"
+                    />
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {NOTEBOOK_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setNbColor(c)}
+                          className={`w-4 h-4 rounded-full transition-transform ${
+                            nbColor === c ? 'ring-2 ring-offset-1 ring-th-accent scale-110' : ''
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {NOTEBOOK_ICONS.slice(0, 8).map((ic) => (
+                        <button
+                          key={ic}
+                          type="button"
+                          onClick={() => setNbIcon(ic)}
+                          className={`w-6 h-6 rounded text-xs flex items-center justify-center ${
+                            nbIcon === ic
+                              ? 'bg-th-accent/25 ring-1 ring-th-accent'
+                              : 'hover:bg-th-hover'
+                          }`}
+                        >
+                          {ic}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex justify-end gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowNewNotebook(false)}
+                        className="px-2 py-1 text-xs text-th-muted hover:text-th-fg"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (nbName.trim()) {
+                            onCreateNotebook(nbName.trim(), nbColor, nbIcon);
+                            setNbName('');
+                            setShowNewNotebook(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium rounded bg-th-accent text-th-accent-fg hover:bg-th-accent-hover"
+                      >
+                        Create
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {wsNotebooks.length === 0 ? (
+                  <div className="px-2.5 py-4 text-center rounded-lg border border-dashed border-th-border space-y-2">
+                    <BookOpen className="w-5 h-5 mx-auto text-th-muted" />
+                    <p className="text-xs text-th-muted">No notebooks in this workspace</p>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewNotebook(true)}
+                      className="px-2.5 py-1 text-xs font-medium rounded bg-th-accent text-th-accent-fg hover:bg-th-accent-hover"
+                    >
+                      Create Notebook
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-0.5">
+                    {wsNotebooks.map((nb) => {
+                      const isActive = nb.id === activeNotebookId;
+                      const isEditing = editingItem?.kind === 'notebook' && editingItem.id === nb.id;
+                      return (
+                        <div key={nb.id} className="relative group">
+                          {isEditing ? (
+                            <div className="p-2 rounded-lg bg-th-surface-2 border border-th-accent space-y-1.5">
+                              <input
+                                autoFocus
+                                value={editingItem.value}
+                                onChange={(e) => setEditingItem({ ...editingItem, value: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') commitInlineEdit();
+                                  if (e.key === 'Escape') setEditingItem(null);
+                                }}
+                                className="w-full px-2 py-1 text-xs rounded bg-th-surface text-th-fg outline-none"
+                              />
+                              <div className="flex items-center gap-1">
+                                {NOTEBOOK_COLORS.map((c) => (
+                                  <button
+                                    key={c}
+                                    type="button"
+                                    onClick={() => setEditingItem({ ...editingItem, color: c })}
+                                    className={`w-3.5 h-3.5 rounded-full ${
+                                      editingItem.color === c ? 'ring-2 ring-th-accent' : ''
+                                    }`}
+                                    style={{ backgroundColor: c }}
+                                  />
+                                ))}
+                              </div>
+                              <div className="flex justify-end gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingItem(null)}
+                                  className="px-2 py-0.5 text-xs text-th-muted"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={commitInlineEdit}
+                                  className="px-2 py-0.5 text-xs rounded bg-th-accent text-th-accent-fg"
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                                isActive
+                                  ? 'bg-th-active text-th-fg font-semibold'
+                                  : 'text-th-fg-2 hover:bg-th-hover/70'
+                              }`}
+                              onClick={() => onSelectNotebook(nb.id)}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-5 h-5 rounded flex items-center justify-center text-xs shrink-0"
+                                  style={{ backgroundColor: `${nb.color}22`, color: nb.color }}
+                                >
+                                  {nb.icon}
+                                </span>
+                                <span className="text-sm truncate">{nb.name}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMenuId(openMenuId === `nb:${nb.id}` ? null : `nb:${nb.id}`);
+                                }}
+                                className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-th-hover text-th-muted transition-opacity"
+                              >
+                                <MoreHorizontal className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+
+                          {openMenuId === `nb:${nb.id}` && (
+                            <div className="absolute right-1 top-8 w-36 bg-th-surface border border-th-border rounded-lg shadow-xl th-card py-1 z-40 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingItem({
+                                    kind: 'notebook',
+                                    id: nb.id,
+                                    value: nb.name,
+                                    color: nb.color,
+                                    icon: nb.icon,
+                                  });
+                                  setOpenMenuId(null);
+                                }}
+                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover text-th-fg"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" /> Rename / Style
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDuplicateNotebook(nb.id);
+                                  setOpenMenuId(null);
+                                }}
+                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover text-th-fg"
+                              >
+                                <Copy className="w-3.5 h-3.5" /> Duplicate
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteNotebook(nb.id);
+                                  setOpenMenuId(null);
+                                }}
+                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-red-500/15 text-red-500"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" /> Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* SECTIONS */}
+              {activeNotebookId && (
+                <section className="pt-3 border-t border-th-border">
+                  <div className="flex items-center justify-between px-1.5 mb-2">
+                    <span className="text-xs font-semibold text-th-muted">Sections</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewSection((v) => !v)}
+                      title="New Section"
+                      className="p-1 rounded hover:bg-th-hover text-th-muted hover:text-th-fg transition-colors"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {showNewSection && (
+                    <div className="mb-2.5 p-2.5 rounded-lg bg-th-surface-2 border border-th-border space-y-2">
+                      <input
+                        autoFocus
+                        value={secName}
+                        onChange={(e) => setSecName(e.target.value)}
+                        placeholder="Section name"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && secName.trim()) {
+                            onCreateSection(secName.trim(), secColor, secIcon);
+                            setSecName('');
+                            setShowNewSection(false);
+                          }
+                        }}
+                        className="w-full px-2 py-1.5 text-xs rounded bg-th-surface border border-th-border text-th-fg outline-none focus:border-th-accent"
+                      />
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {NOTEBOOK_COLORS.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setSecColor(c)}
+                            className={`w-4 h-4 rounded-full ${
+                              secColor === c ? 'ring-2 ring-offset-1 ring-th-accent' : ''
                             }`}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {!isSub && subpages.length > 0 && (
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowNewSection(false)}
+                          className="px-2 py-1 text-xs text-th-muted"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (secName.trim()) {
+                              onCreateSection(secName.trim(), secColor, secIcon);
+                              setSecName('');
+                              setShowNewSection(false);
+                            }
+                          }}
+                          className="px-2.5 py-1 text-xs font-medium rounded bg-th-accent text-th-accent-fg hover:bg-th-accent-hover"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {nbSections.length === 0 ? (
+                    <div className="px-2 py-3 text-center text-xs text-th-muted">
+                      No sections yet.{' '}
+                      <button
+                        type="button"
+                        onClick={() => setShowNewSection(true)}
+                        className="text-th-accent hover:underline font-medium"
+                      >
+                        Add section
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {nbSections.map((sec, idx) => {
+                        const isActive = sec.id === activeSectionId;
+                        const isEditing = editingItem?.kind === 'section' && editingItem.id === sec.id;
+                        return (
+                          <div key={sec.id} className="relative group">
+                            {isEditing ? (
+                              <input
+                                autoFocus
+                                value={editingItem.value}
+                                onChange={(e) => setEditingItem({ ...editingItem, value: e.target.value })}
+                                onBlur={commitInlineEdit}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') commitInlineEdit();
+                                  if (e.key === 'Escape') setEditingItem(null);
+                                }}
+                                className="w-full px-2 py-1.5 text-xs rounded bg-th-surface-2 border border-th-accent text-th-fg outline-none"
+                              />
+                            ) : (
+                              <div
+                                onClick={() => onSelectSection(sec.id)}
+                                className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                                  isActive
+                                    ? 'bg-th-active text-th-fg font-semibold'
+                                    : 'text-th-fg-2 hover:bg-th-hover/70'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-2 h-2 rounded-sm shrink-0"
+                                    style={{ backgroundColor: sec.color }}
+                                  />
+                                  <span className="text-xs">{sec.icon}</span>
+                                  <span className="text-sm truncate">{sec.name}</span>
+                                </div>
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setExpandedParents((prev) => ({
-                                      ...prev,
-                                      [p.id]: prev[p.id] === false ? true : false,
-                                    }));
+                                    setOpenMenuId(openMenuId === `sec:${sec.id}` ? null : `sec:${sec.id}`);
                                   }}
-                                  className="p-0.5 -ml-1 rounded hover:bg-black/10 dark:hover:bg-white/10"
+                                  className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-th-hover text-th-muted"
                                 >
-                                  {isExpanded ? (
-                                    <ChevronDown className="w-3 h-3" />
-                                  ) : (
-                                    <ChevronRight className="w-3 h-3" />
-                                  )}
+                                  <MoreHorizontal className="w-3.5 h-3.5" />
                                 </button>
-                              )}
-                              {isSub && <CornerDownRight className="w-3 h-3 opacity-60 shrink-0" />}
-                              <span className="text-sm truncate">{p.title}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenMenuId(openMenuId === `pg:${p.id}` ? null : `pg:${p.id}`);
-                              }}
-                              className={`p-1 rounded opacity-0 group-hover:opacity-100 ${
-                                isActive
-                                  ? 'hover:bg-white/15 text-[#F5F0E6]'
-                                  : 'hover:bg-[#DFD7C5] dark:hover:bg-[#31403A] text-[#7A877E]'
-                              }`}
-                            >
-                              <MoreHorizontal className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
+                              </div>
+                            )}
 
-                        {openMenuId === `pg:${p.id}` && (
-                          <div className="absolute right-1 top-8 w-40 bg-[#FCFBF8] dark:bg-[#1D2724] border border-[#DFD7C5] dark:border-[#31403A] rounded-lg shadow-xl py-1 z-40 text-xs text-[#2A3831] dark:text-[#E5E0D5]">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingItem({ kind: 'page', id: p.id, value: p.title });
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" /> Rename
-                            </button>
-                            {!isSub && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onCreatePage(p.id);
-                                  setExpandedParents((prev) => ({ ...prev, [p.id]: true }));
-                                  setOpenMenuId(null);
-                                }}
-                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
-                              >
-                                <CornerDownRight className="w-3.5 h-3.5" /> Add Subpage
-                              </button>
+                            {openMenuId === `sec:${sec.id}` && (
+                              <div className="absolute right-1 top-8 w-36 bg-th-surface border border-th-border rounded-lg shadow-xl th-card py-1 z-40 text-xs text-th-fg">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingItem({
+                                      kind: 'section',
+                                      id: sec.id,
+                                      value: sec.name,
+                                      color: sec.color,
+                                      icon: sec.icon,
+                                    });
+                                    setOpenMenuId(null);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" /> Rename
+                                </button>
+                                {idx > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onReorderSection(sec.id, -1);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" /> Move Up
+                                  </button>
+                                )}
+                                {idx < nbSections.length - 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onReorderSection(sec.id, 1);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" /> Move Down
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteSection(sec.id);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-red-500/15 text-red-500"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" /> Delete
+                                </button>
+                              </div>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onDuplicatePage(p.id);
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
-                            >
-                              <Copy className="w-3.5 h-3.5" /> Duplicate
-                            </button>
-                            {listIdx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onReorderPage(p.id, -1);
-                                  setOpenMenuId(null);
-                                }}
-                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
-                              >
-                                <ArrowUp className="w-3.5 h-3.5" /> Move Up
-                              </button>
-                            )}
-                            {listIdx < listLen - 1 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onReorderPage(p.id, 1);
-                                  setOpenMenuId(null);
-                                }}
-                                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[#EFE9DC] dark:hover:bg-[#26332E]"
-                              >
-                                <ArrowDown className="w-3.5 h-3.5" /> Move Down
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onDeletePage(p.id);
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" /> Delete
-                            </button>
                           </div>
-                        )}
-                      </div>
-                    );
-                  };
-
-                  return (
-                    <div key={page.id} className="space-y-0.5">
-                      {renderPageRow(page, false, idx, rootPages.length)}
-                      {isExpanded &&
-                        subpages.map((sp, sIdx) => renderPageRow(sp, true, sIdx, subpages.length))}
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
-      </div>
+                  )}
+                </section>
+              )}
 
-        {/* Bottom quick action */}
-        <div className="p-2.5 border-t border-[#DFD7C5] dark:border-[#26322E]">
-          <button
-            type="button"
-            onClick={() => {
-              onCreatePage();
-              onClose();
-            }}
-            disabled={!activeSectionId}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2E3E38] border border-[#DFD7C5] dark:border-[#3A4D46] text-xs font-medium text-[#1A2420] dark:text-[#F5F0E6] disabled:opacity-40 transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            New Page
-          </button>
-        </div>
-      </motion.aside>
+              {/* PAGES & SUBPAGES */}
+              {activeSectionId && (
+                <section className="pt-3 border-t border-th-border">
+                  <div className="flex items-center justify-between px-1.5 mb-2">
+                    <span className="text-xs font-semibold text-th-muted">Pages</span>
+                    <button
+                      type="button"
+                      onClick={() => onCreatePage()}
+                      title="New Page"
+                      className="p-1 rounded hover:bg-th-hover text-th-muted hover:text-th-fg transition-colors"
+                    >
+                      <FilePlus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {rootPages.length === 0 ? (
+                    <div className="px-2 py-4 text-center rounded-lg border border-dashed border-th-border space-y-2">
+                      <p className="text-xs text-th-muted">Empty section</p>
+                      <button
+                        type="button"
+                        onClick={() => onCreatePage()}
+                        className="px-2.5 py-1 text-xs font-medium rounded bg-th-accent text-th-accent-fg hover:bg-th-accent-hover"
+                      >
+                        New Page
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {rootPages.map((page, idx) => {
+                        const subpages = getSubpages(page.id);
+                        const isExpanded = expandedParents[page.id] !== false;
+                        const renderPageRow = (p: PageMeta, isSub: boolean, listIdx: number, listLen: number) => {
+                          const isActive = p.id === activePageId;
+                          const isEditing = editingItem?.kind === 'page' && editingItem.id === p.id;
+                          return (
+                            <div key={p.id} className="relative group">
+                              {isEditing ? (
+                                <input
+                                  autoFocus
+                                  value={editingItem.value}
+                                  onChange={(e) => setEditingItem({ ...editingItem, value: e.target.value })}
+                                  onBlur={commitInlineEdit}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') commitInlineEdit();
+                                    if (e.key === 'Escape') setEditingItem(null);
+                                  }}
+                                  className={`w-full px-2 py-1.5 text-xs rounded bg-th-surface-2 border border-th-accent text-th-fg outline-none ${
+                                    isSub ? 'ml-4' : ''
+                                  }`}
+                                />
+                              ) : (
+                                <div
+                                  onClick={() => {
+                                    onSelectPage(p.id);
+                                    onClose();
+                                  }}
+                                  className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                                    isSub ? 'pl-6' : ''
+                                  } ${
+                                    isActive
+                                      ? 'bg-th-accent text-th-accent-fg font-semibold'
+                                      : 'text-th-fg-2 hover:bg-th-hover/70'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {!isSub && subpages.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setExpandedParents((prev) => ({
+                                            ...prev,
+                                            [p.id]: prev[p.id] === false ? true : false,
+                                          }));
+                                        }}
+                                        className="p-0.5 -ml-1 rounded hover:bg-black/15"
+                                      >
+                                        {isExpanded ? (
+                                          <ChevronDown className="w-3 h-3" />
+                                        ) : (
+                                          <ChevronRight className="w-3 h-3" />
+                                        )}
+                                      </button>
+                                    )}
+                                    {isSub && <CornerDownRight className="w-3 h-3 opacity-60 shrink-0" />}
+                                    <span className="text-sm truncate">{p.title}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setOpenMenuId(openMenuId === `pg:${p.id}` ? null : `pg:${p.id}`);
+                                    }}
+                                    className={`p-1 rounded opacity-0 group-hover:opacity-100 ${
+                                      isActive
+                                        ? 'hover:bg-white/15 text-th-accent-fg'
+                                        : 'hover:bg-th-hover text-th-muted'
+                                    }`}
+                                  >
+                                    <MoreHorizontal className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+
+                              {openMenuId === `pg:${p.id}` && (
+                                <div className="absolute right-1 top-8 w-40 bg-th-surface border border-th-border rounded-lg shadow-xl th-card py-1 z-40 text-xs text-th-fg">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingItem({ kind: 'page', id: p.id, value: p.title });
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" /> Rename
+                                  </button>
+                                  {!isSub && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onCreatePage(p.id);
+                                        setExpandedParents((prev) => ({ ...prev, [p.id]: true }));
+                                        setOpenMenuId(null);
+                                      }}
+                                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover"
+                                    >
+                                      <CornerDownRight className="w-3.5 h-3.5" /> Add Subpage
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onDuplicatePage(p.id);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" /> Duplicate
+                                  </button>
+                                  {listIdx > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onReorderPage(p.id, -1);
+                                        setOpenMenuId(null);
+                                      }}
+                                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" /> Move Up
+                                    </button>
+                                  )}
+                                  {listIdx < listLen - 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onReorderPage(p.id, 1);
+                                        setOpenMenuId(null);
+                                      }}
+                                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-th-hover"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" /> Move Down
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onDeletePage(p.id);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-red-500/15 text-red-500"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        };
+
+                        return (
+                          <div key={page.id} className="space-y-0.5">
+                            {renderPageRow(page, false, idx, rootPages.length)}
+                            {isExpanded &&
+                              subpages.map((sp, sIdx) => renderPageRow(sp, true, sIdx, subpages.length))}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+
+            {/* Bottom quick action */}
+            <div className="p-2.5 border-t border-th-border">
+              <button
+                type="button"
+                onClick={() => {
+                  onCreatePage();
+                  onClose();
+                }}
+                disabled={!activeSectionId}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-th-surface-2 hover:bg-th-hover border border-th-border text-xs font-medium text-th-fg disabled:opacity-40 transition-colors whitespace-nowrap th-btn-pop"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New Page
+              </button>
+            </div>
+          </motion.aside>
         )}
       </AnimatePresence>
     </>

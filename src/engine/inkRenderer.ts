@@ -7,8 +7,10 @@ import type {
   ShapeObject,
   StrokeObject,
   StrokePoint,
+  ThemeMode,
   ViewportTransform,
 } from '../types';
+import { getThemeDefinition } from '../lib/themes';
 
 // Image element cache to avoid reloading during 60fps redraws
 const imageCache = new Map<string, HTMLImageElement>();
@@ -880,6 +882,159 @@ function resolveHatchColor(
   return { color: fillColor, alphaScale: isCrossHatch ? 0.32 : 0.38 };
 }
 
+function applyShapeLineDash(ctx: CanvasRenderingContext2D, shape: ShapeObject) {
+  if (shape.strokeStyle === 'dotted') {
+    ctx.setLineDash([0.01, Math.max(4.5, shape.strokeWidth * 2.25)]);
+  } else if (shape.strokeStyle === 'dashed') {
+    ctx.setLineDash([Math.max(8, shape.strokeWidth * 3.1), Math.max(6, shape.strokeWidth * 2.1)]);
+  } else {
+    ctx.setLineDash([]);
+  }
+}
+
+function drawPencilPolyline(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<{ x: number; y: number }>,
+  closed: boolean,
+  color: string,
+  radius: number,
+  baseAlpha: number,
+  seedBase: number
+) {
+  if (pts.length < 2) return;
+  ctx.save();
+  ctx.fillStyle = color;
+  const count = closed ? pts.length : pts.length - 1;
+  const grains = Math.max(3, Math.min(10, Math.ceil(radius * 2.2)));
+  const stepDist = Math.max(1.2, radius * 0.55);
+
+  for (let i = 0; i < count; i++) {
+    const p0 = pts[i];
+    const p1 = pts[(i + 1) % pts.length];
+    const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    const steps = Math.max(1, Math.ceil(dist / stepDist));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const px = p0.x + (p1.x - p0.x) * t;
+      const py = p0.y + (p1.y - p0.y) * t;
+      for (let g = 0; g < grains; g++) {
+        const seed = seedBase + i * 131 + s * 31 + g * 13;
+        const angle = hashFloat(seed) * Math.PI * 2;
+        const rad = Math.sqrt(hashFloat(seed + 7)) * radius;
+        const gx = px + Math.cos(angle) * rad;
+        const gy = py + Math.sin(angle) * rad;
+        const dotSize = 0.65 + hashFloat(seed + 19) * Math.min(1.6, radius * 0.5);
+        ctx.globalAlpha = baseAlpha * (0.28 + 0.52 * hashFloat(seed + 41));
+        ctx.fillRect(gx, gy, dotSize, dotSize);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function sampleClosedShapeOutline(
+  shape: ShapeObject,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  cx: number,
+  cy: number
+): Array<{ x: number; y: number }> {
+  switch (shape.shapeType) {
+    case 'rectangle':
+    case 'square':
+      return [
+        { x: rx, y: ry },
+        { x: rx + rw, y: ry },
+        { x: rx + rw, y: ry + rh },
+        { x: rx, y: ry + rh },
+      ];
+    case 'flowchart-process':
+    case 'flowchart-terminator': {
+      const r =
+        shape.shapeType === 'flowchart-terminator'
+          ? Math.min(rw, rh) * 0.5
+          : Math.max(0, Math.min(10, rw * 0.5, rh * 0.5));
+      if (r < 0.5) {
+        return [
+          { x: rx, y: ry },
+          { x: rx + rw, y: ry },
+          { x: rx + rw, y: ry + rh },
+          { x: rx, y: ry + rh },
+        ];
+      }
+      const corners = [
+        { cx: rx + rw - r, cy: ry + r, start: -Math.PI / 2, end: 0 },
+        { cx: rx + rw - r, cy: ry + rh - r, start: 0, end: Math.PI / 2 },
+        { cx: rx + r, cy: ry + rh - r, start: Math.PI / 2, end: Math.PI },
+        { cx: rx + r, cy: ry + r, start: Math.PI, end: (Math.PI * 3) / 2 },
+      ];
+      const verts: Array<{ x: number; y: number }> = [];
+      const arcSteps = Math.max(4, Math.ceil((Math.PI * r * 0.5) / 4));
+      for (const c of corners) {
+        for (let i = 0; i <= arcSteps; i++) {
+          const a = c.start + ((c.end - c.start) * i) / arcSteps;
+          verts.push({ x: c.cx + Math.cos(a) * r, y: c.cy + Math.sin(a) * r });
+        }
+      }
+      return verts;
+    }
+    case 'flowchart-io': {
+      const skew = Math.min(rw * 0.2, 28);
+      return [
+        { x: rx + skew, y: ry },
+        { x: rx + rw, y: ry },
+        { x: rx + rw - skew, y: ry + rh },
+        { x: rx, y: ry + rh },
+      ];
+    }
+    case 'circle':
+    case 'ellipse': {
+      const radX = Math.max(1, rw / 2);
+      const radY = Math.max(1, rh / 2);
+      const approxPerim = Math.PI * (3 * (radX + radY) - Math.sqrt((3 * radX + radY) * (radX + 3 * radY)));
+      const steps = Math.max(36, Math.min(240, Math.ceil(approxPerim / 5)));
+      const verts: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        verts.push({ x: cx + Math.cos(a) * radX, y: cy + Math.sin(a) * radY });
+      }
+      return verts;
+    }
+    case 'triangle':
+      return [
+        { x: rx + rw / 2, y: ry },
+        { x: rx + rw, y: ry + rh },
+        { x: rx, y: ry + rh },
+      ];
+    case 'diamond':
+    case 'flowchart-decision':
+      return [
+        { x: rx + rw / 2, y: ry },
+        { x: rx + rw, y: ry + rh / 2 },
+        { x: rx + rw / 2, y: ry + rh },
+        { x: rx, y: ry + rh / 2 },
+      ];
+    case 'polygon': {
+      if (shape.points && shape.points.length >= 3) {
+        return shape.points;
+      }
+      const sides = Math.max(3, Math.min(32, Math.round(shape.sides ?? 6)));
+      const radX = rw / 2;
+      const radY = rh / 2;
+      const verts: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < sides; i++) {
+        const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
+        verts.push({ x: cx + Math.cos(a) * radX, y: cy + Math.sin(a) * radY });
+      }
+      return verts;
+    }
+    default:
+      return [];
+  }
+}
+
 export function drawShape(
   ctx: CanvasRenderingContext2D,
   shape: ShapeObject,
@@ -906,16 +1061,43 @@ export function drawShape(
 
   const shouldFill = Boolean(shape.fillColor && shape.fillColor !== 'transparent');
   const isHatched = shape.fillPattern === 'hatch' || shape.fillPattern === 'cross-hatch';
+  const isTexturedPencil = shape.strokeTool === 'pencil' && shape.textured !== false;
 
   if (shape.shapeType === 'line' || shape.shapeType === 'arrow') {
     const p1 = shape.points?.[0] ?? { x: shape.x, y: shape.y };
     const p2 = shape.points?.[1] ?? { x: shape.x + shape.width, y: shape.y + shape.height };
+
+    if (isTexturedPencil) {
+      const r = Math.max(0.75, shape.strokeWidth * 0.5);
+      const seed = hashStringSeed(shape.id || 'pencil-line') % 10000;
+      drawPencilPolyline(ctx, [p1, p2], false, shape.strokeColor, r, shape.opacity, seed);
+      if (shape.shapeType === 'arrow') {
+        const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+        const headLen = Math.max(12, shape.strokeWidth * 4.5);
+        const leftWing = {
+          x: p2.x - headLen * Math.cos(angle - Math.PI / 6),
+          y: p2.y - headLen * Math.sin(angle - Math.PI / 6),
+        };
+        const rightWing = {
+          x: p2.x - headLen * Math.cos(angle + Math.PI / 6),
+          y: p2.y - headLen * Math.sin(angle + Math.PI / 6),
+        };
+        drawPencilPolyline(ctx, [leftWing, p2], false, shape.strokeColor, r, shape.opacity, seed + 503);
+        drawPencilPolyline(ctx, [rightWing, p2], false, shape.strokeColor, r, shape.opacity, seed + 997);
+      }
+      ctx.restore();
+      return;
+    }
+
+    applyShapeLineDash(ctx, shape);
     ctx.beginPath();
     ctx.moveTo(p1.x, p1.y);
     ctx.lineTo(p2.x, p2.y);
     ctx.stroke();
 
     if (shape.shapeType === 'arrow') {
+      // Keep arrowhead wings crisp solid so arrow direction stays legible on dotted/dashed shafts
+      ctx.setLineDash([]);
       const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
       const headLen = Math.max(12, shape.strokeWidth * 4.5);
       ctx.beginPath();
@@ -1108,7 +1290,15 @@ export function drawShape(
   }
 
   // Crisp outer shape border rendered cleanly above the clipped hatch lines
-  ctx.stroke(shapePath);
+  if (isTexturedPencil) {
+    const outlinePts = sampleClosedShapeOutline(shape, rx, ry, rw, rh, cx, cy);
+    const r = Math.max(0.75, shape.strokeWidth * 0.5);
+    const seed = hashStringSeed(shape.id || 'pencil-shape') % 10000;
+    drawPencilPolyline(ctx, outlinePts, true, shape.strokeColor, r, shape.opacity, seed);
+  } else {
+    applyShapeLineDash(ctx, shape);
+    ctx.stroke(shapePath);
+  }
   ctx.restore();
 }
 
@@ -1148,17 +1338,43 @@ export function drawImageObject(
   ctx.restore();
 }
 
-export function drawLaserTrail(ctx: CanvasRenderingContext2D, trail: LaserTrail, now: number, durationMs: number) {
-  const rawPts = trail.points.filter((p) => now - p.t < durationMs);
+export function drawLaserTrail(
+  ctx: CanvasRenderingContext2D,
+  trail: LaserTrail,
+  now: number,
+  durationMs: number,
+  blink = false
+) {
+  const safeDuration = Math.max(300, durationMs);
+  const rawPts = trail.points.filter((p) => now - p.t < safeDuration);
   if (rawPts.length === 0) return;
 
+  const firstPt = rawPts[0];
   const headPt = rawPts[rawPts.length - 1];
-  const headLife = Math.max(0, Math.min(1, 1 - (now - headPt.t) / durationMs));
+  const headLife = Math.max(0, Math.min(1, 1 - (now - headPt.t) / safeDuration));
   if (headLife <= 0.005) return;
 
-  const baseRadius = Math.max(2.2, trail.size * 0.52);
+  // Smooth fade curve: stay vibrant for most of duration, then glide out symmetrically
+  const fadeAlpha =
+    headLife >= 0.32 ? 1 : Math.pow(headLife / 0.32, 0.85);
 
-  // Deduplicate near-coincident points so tangent normals stay clean and jitter-free
+  const shouldBlink = Boolean(blink || trail.blink);
+  let blinkAlpha = 1;
+  let blinkBoost = 1;
+  if (shouldBlink) {
+    const wave = 0.5 + 0.5 * Math.cos((now - firstPt.t) * 0.0175);
+    blinkAlpha = 0.14 + 0.86 * Math.pow(wave, 1.35);
+    blinkBoost = 0.85 + 0.4 * wave;
+  }
+
+  const finalAlpha = Math.max(0, Math.min(1, fadeAlpha * blinkAlpha));
+  if (finalAlpha <= 0.005) return;
+
+  // Uniform stroke width along the entire beam so start and end caps are perfectly symmetric
+  const strokeW = Math.max(3.6, trail.size);
+  const laserColor = trail.color || '#EF4444';
+
+  // Deduplicate near-coincident points so smooth curves stay crisp and jitter-free
   const deduped: Array<{ x: number; y: number; t: number }> = [rawPts[0]];
   for (let i = 1; i < rawPts.length - 1; i++) {
     const prev = deduped[deduped.length - 1];
@@ -1177,94 +1393,96 @@ export function drawLaserTrail(ctx: CanvasRenderingContext2D, trail: LaserTrail,
   }
 
   ctx.save();
-  ctx.fillStyle = trail.color;
-  ctx.shadowColor = trail.color;
-  ctx.shadowBlur = Math.max(3.5, baseRadius * 1.45);
-  ctx.globalAlpha = Math.min(1, Math.pow(headLife, 0.72));
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
+  // Single-point glowing laser dot (symmetric circle with outer bloom + core)
   if (deduped.length < 2) {
-    const dotR = Math.max(0.8, baseRadius * Math.pow(headLife, 0.75));
+    const r = strokeW * 0.5;
+    // Outer soft halo
+    ctx.globalAlpha = finalAlpha * 0.28;
+    ctx.fillStyle = laserColor;
+    ctx.shadowColor = laserColor;
+    ctx.shadowBlur = Math.max(8, strokeW * 2.1 * blinkBoost);
     ctx.beginPath();
-    ctx.arc(headPt.x, headPt.y, dotR, 0, Math.PI * 2);
+    ctx.arc(headPt.x, headPt.y, r * 1.45, 0, Math.PI * 2);
     ctx.fill();
+
+    // Main saturated body
+    ctx.globalAlpha = finalAlpha * 0.96;
+    ctx.shadowBlur = Math.max(4, strokeW * 0.85 * blinkBoost);
+    ctx.beginPath();
+    ctx.arc(headPt.x, headPt.y, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bright incandescent white core
+    ctx.globalAlpha = finalAlpha * 0.9;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(headPt.x, headPt.y, Math.max(0.9, r * 0.42), 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
     return;
   }
 
-  // Two light spatial smoothing passes on interior vertices for a silky fluid comet curve
-  let pts = deduped.map((p) => ({ x: p.x, y: p.y, t: p.t }));
+  // Two light spatial smoothing passes on interior vertices for a silky fluid curve
+  let pts = deduped.map((p) => ({ x: p.x, y: p.y }));
   for (let pass = 0; pass < 2 && pts.length >= 3; pass++) {
     const smoothed = [pts[0]];
     for (let i = 1; i < pts.length - 1; i++) {
       smoothed.push({
         x: pts[i - 1].x * 0.25 + pts[i].x * 0.5 + pts[i + 1].x * 0.25,
         y: pts[i - 1].y * 0.25 + pts[i].y * 0.5 + pts[i + 1].y * 0.25,
-        t: pts[i].t,
       });
     }
     smoothed.push(pts[pts.length - 1]);
     pts = smoothed;
   }
 
-  const n = pts.length;
-  const left: Array<{ x: number; y: number }> = new Array(n);
-  const right: Array<{ x: number; y: number }> = new Array(n);
-  let headNormalX = 0;
-  let headNormalY = 1;
-  let headRadius = baseRadius;
-
-  for (let i = 0; i < n; i++) {
-    const pPrev = pts[Math.max(0, i - 1)];
-    const pNext = pts[Math.min(n - 1, i + 1)];
-    let tx = pNext.x - pPrev.x;
-    let ty = pNext.y - pPrev.y;
-    const len = Math.hypot(tx, ty) || 1;
-    tx /= len;
-    ty /= len;
-
-    const nx = -ty;
-    const ny = tx;
-
-    const progress = i / (n - 1); // 0 at sharp tail -> 1 at rounded head
-    const pointLife = Math.max(0, Math.min(1, 1 - (now - pts[i].t) / durationMs));
-    const taper = Math.pow(progress, 1.3) * Math.pow(pointLife, 0.72);
-    const r = i === 0 ? 0 : Math.max(0.12, baseRadius * taper);
-
-    left[i] = { x: pts[i].x + nx * r, y: pts[i].y + ny * r };
-    right[i] = { x: pts[i].x - nx * r, y: pts[i].y - ny * r };
-
-    if (i === n - 1) {
-      headNormalX = nx;
-      headNormalY = ny;
-      headRadius = r;
+  const traceSmoothBeam = () => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    if (pts.length === 2) {
+      ctx.lineTo(pts[1].x, pts[1].y);
+    } else {
+      for (let i = 1; i < pts.length - 1; i++) {
+        const midX = (pts[i].x + pts[i + 1].x) * 0.5;
+        const midY = (pts[i].y + pts[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+      }
+      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
     }
-  }
+  };
 
-  // Construct closed smooth variable-width comet polygon: needle tail -> smooth left edge -> rounded head cap -> smooth right edge
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
+  // Layer 1: Wide outer atmospheric glow halo
+  ctx.globalAlpha = finalAlpha * 0.24;
+  ctx.strokeStyle = laserColor;
+  ctx.lineWidth = strokeW * 2.15;
+  ctx.shadowColor = laserColor;
+  ctx.shadowBlur = Math.max(9, strokeW * 2.2 * blinkBoost);
+  traceSmoothBeam();
+  ctx.stroke();
 
-  for (let i = 1; i < n - 1; i++) {
-    const midX = (left[i].x + left[i + 1].x) * 0.5;
-    const midY = (left[i].y + left[i + 1].y) * 0.5;
-    ctx.quadraticCurveTo(left[i].x, left[i].y, midX, midY);
-  }
-  ctx.lineTo(left[n - 1].x, left[n - 1].y);
+  // Layer 2: Crisp saturated laser beam body (symmetric round caps at both ends)
+  ctx.globalAlpha = finalAlpha * 0.96;
+  ctx.strokeStyle = laserColor;
+  ctx.lineWidth = strokeW;
+  ctx.shadowColor = laserColor;
+  ctx.shadowBlur = Math.max(4, strokeW * 0.9 * blinkBoost);
+  traceSmoothBeam();
+  ctx.stroke();
 
-  // Rounded comet head arc curving outward past pts[n - 1]
-  const head = pts[n - 1];
-  const startAngle = Math.atan2(headNormalY, headNormalX);
-  const endAngle = Math.atan2(-headNormalY, -headNormalX);
-  ctx.arc(head.x, head.y, headRadius, startAngle, endAngle, true);
+  // Layer 3: Bright white-hot incandescent center filament
+  ctx.globalAlpha = finalAlpha * 0.9;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(1.15, strokeW * 0.36);
+  ctx.shadowColor = '#FFFFFF';
+  ctx.shadowBlur = Math.max(1.5, strokeW * 0.25);
+  traceSmoothBeam();
+  ctx.stroke();
 
-  for (let i = n - 2; i >= 1; i--) {
-    const midX = (right[i].x + right[i - 1].x) * 0.5;
-    const midY = (right[i].y + right[i - 1].y) * 0.5;
-    ctx.quadraticCurveTo(right[i].x, right[i].y, midX, midY);
-  }
-  ctx.lineTo(pts[0].x, pts[0].y);
-  ctx.closePath();
-  ctx.fill();
   ctx.restore();
 }
 
@@ -1335,10 +1553,10 @@ export function drawPaperBackground(
   viewport: ViewportTransform,
   canvasWidth: number,
   canvasHeight: number,
-  appTheme: 'dark' | 'light',
+  appTheme: ThemeMode,
   showArtboardGuide = true
 ) {
-  const bg = page.backgroundColor || (appTheme === 'dark' ? '#1A221F' : '#F5F0E6');
+  const bg = page.backgroundColor || getThemeDefinition(appTheme).defaultCanvasBg;
   const lightPaper = isLightColor(bg);
   const patternColor = lightPaper ? 'rgba(30, 59, 47, 0.11)' : 'rgba(245, 240, 230, 0.09)';
   const strongPatternColor = lightPaper ? 'rgba(30, 59, 47, 0.22)' : 'rgba(200, 180, 138, 0.20)';

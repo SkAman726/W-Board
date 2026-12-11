@@ -5,6 +5,7 @@ import type {
   PageContentData,
   PageMeta,
   Section,
+  ThemeMode,
 } from '../types';
 import { getFixedPageSize } from '../lib/defaults';
 import {
@@ -19,7 +20,7 @@ import { getPageContentBounds } from './spatialIndex';
 export async function renderPageToCanvas(
   page: PageMeta,
   content: PageContentData,
-  appTheme: 'dark' | 'light',
+  appTheme: ThemeMode,
   scale = 2
 ): Promise<HTMLCanvasElement> {
   // Preload all images before drawing
@@ -145,13 +146,13 @@ export async function renderPageToCanvas(
   return out;
 }
 
-export async function exportPageAsPNG(page: PageMeta, content: PageContentData, appTheme: 'dark' | 'light') {
+export async function exportPageAsPNG(page: PageMeta, content: PageContentData, appTheme: ThemeMode) {
   const canvas = await renderPageToCanvas(page, content, appTheme, 2);
   const url = canvas.toDataURL('image/png');
   triggerDownload(url, `${sanitizeFileName(page.title)}.png`);
 }
 
-export async function exportPageAsPDF(page: PageMeta, content: PageContentData, appTheme: 'dark' | 'light') {
+export async function exportPageAsPDF(page: PageMeta, content: PageContentData, appTheme: ThemeMode) {
   const canvas = await renderPageToCanvas(page, content, appTheme, 2);
   const imgData = canvas.toDataURL('image/jpeg', 0.94);
   const pdfW =
@@ -176,7 +177,7 @@ export async function exportNotebookAsPDF(
   notebook: Notebook,
   pages: PageMeta[],
   getContent: (pageId: string) => Promise<PageContentData>,
-  appTheme: 'dark' | 'light'
+  appTheme: ThemeMode
 ) {
   if (pages.length === 0) return;
   let pdf: jsPDF | null = null;

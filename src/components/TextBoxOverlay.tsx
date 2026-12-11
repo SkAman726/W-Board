@@ -292,11 +292,11 @@ const EditableTextBox: React.FC<{
       }}
       className={`rounded-md transition-colors ${
         isEditingActive
-          ? 'border border-dashed border-[#C8B48A]/75'
+          ? 'border border-dashed border-th-accent/80'
           : showMoveResize
-            ? 'border border-dashed border-[#C8B48A]/85 cursor-move select-none'
+            ? 'border border-dashed border-th-accent/90 cursor-move select-none'
             : allowSelectOnClick
-              ? `border border-transparent hover:border-dashed hover:border-[#C8B48A]/80 hover:bg-[#C8B48A]/[0.05] ${
+              ? `border border-transparent hover:border-dashed hover:border-th-accent/80 hover:bg-th-accent/[0.05] ${
                   isTextTool ? 'cursor-text' : 'cursor-pointer'
                 } select-none`
               : ''
@@ -314,7 +314,7 @@ const EditableTextBox: React.FC<{
               top: toolbarPos?.top ?? -9999,
               visibility: toolbarPos ? 'visible' : 'hidden',
             }}
-            className="fixed z-[90] flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2E3C37] shadow-2xl text-xs text-[#4B5850] dark:text-[#D5DBD6] whitespace-nowrap"
+            className="fixed z-[90] flex items-center gap-1 px-2 py-1 rounded-lg bg-th-surface border border-th-border shadow-2xl th-card text-xs text-th-fg-2 whitespace-nowrap"
           >
           <select
             aria-label="Font family"
@@ -324,14 +324,14 @@ const EditableTextBox: React.FC<{
               onChange({ fontFamily: nextFont }, true);
               requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }));
             }}
-            className="bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] rounded px-1.5 py-0.5 text-[11px] outline-none max-w-[125px] cursor-pointer"
+            className="bg-th-surface-2 text-th-fg rounded px-1.5 py-0.5 text-[11px] outline-none max-w-[125px] cursor-pointer"
           >
             {FONT_FAMILIES.map((f) => (
               <option
                 key={f.label}
                 value={f.value}
                 style={{ fontFamily: f.value }}
-                className="bg-[#FCFBF8] dark:bg-[#1C2522] text-[#1A2420] dark:text-[#F5F0E6]"
+                className="bg-th-surface text-th-fg"
               >
                 {f.label}
               </option>
@@ -346,7 +346,7 @@ const EditableTextBox: React.FC<{
             onChange={(e) =>
               onChange({ fontSize: Math.max(10, Math.min(72, Number(e.target.value) || 16)) }, true)
             }
-            className="w-11 px-1 py-0.5 text-[11px] font-sans tabular-nums rounded bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
+            className="w-11 px-1 py-0.5 text-[11px] font-sans tabular-nums rounded bg-th-surface-2 text-th-fg outline-none"
             title="Font size"
           />
 
@@ -356,7 +356,7 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('bold');
             }}
-            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+            className="p-1 rounded hover:bg-th-hover transition-colors"
             title="Bold"
           >
             <Bold className="w-3.5 h-3.5" />
@@ -367,7 +367,7 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('italic');
             }}
-            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+            className="p-1 rounded hover:bg-th-hover transition-colors"
             title="Italic"
           >
             <Italic className="w-3.5 h-3.5" />
@@ -378,13 +378,13 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('underline');
             }}
-            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+            className="p-1 rounded hover:bg-th-hover transition-colors"
             title="Underline"
           >
             <Underline className="w-3.5 h-3.5" />
           </button>
 
-          <span className="w-px h-4 bg-[#DFD7C5] dark:bg-[#2E3C37] mx-0.5" />
+          <span className="w-px h-4 bg-th-border mx-0.5" />
 
           <button
             type="button"
@@ -392,7 +392,7 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('insertUnorderedList');
             }}
-            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+            className="p-1 rounded hover:bg-th-hover transition-colors"
             title="Bullet List"
           >
             <List className="w-3.5 h-3.5" />
@@ -403,19 +403,19 @@ const EditableTextBox: React.FC<{
               e.preventDefault();
               applyFormat('insertOrderedList');
             }}
-            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+            className="p-1 rounded hover:bg-th-hover transition-colors"
             title="Numbered List"
           >
             <ListOrdered className="w-3.5 h-3.5" />
           </button>
 
-          <span className="w-px h-4 bg-[#DFD7C5] dark:bg-[#2E3C37] mx-0.5" />
+          <span className="w-px h-4 bg-th-border mx-0.5" />
 
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onChange({ align: 'left' }, true)}
-            className={`p-1 rounded ${tb.align === 'left' ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]' : 'hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'}`}
+            className={`p-1 rounded transition-colors ${tb.align === 'left' ? 'bg-th-accent text-th-accent-fg' : 'hover:bg-th-hover'}`}
             title="Align left"
           >
             <AlignLeft className="w-3.5 h-3.5" />
@@ -424,7 +424,7 @@ const EditableTextBox: React.FC<{
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onChange({ align: 'center' }, true)}
-            className={`p-1 rounded ${tb.align === 'center' ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]' : 'hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'}`}
+            className={`p-1 rounded transition-colors ${tb.align === 'center' ? 'bg-th-accent text-th-accent-fg' : 'hover:bg-th-hover'}`}
             title="Align center"
           >
             <AlignCenter className="w-3.5 h-3.5" />
@@ -433,7 +433,7 @@ const EditableTextBox: React.FC<{
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onChange({ align: 'right' }, true)}
-            className={`p-1 rounded ${tb.align === 'right' ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]' : 'hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'}`}
+            className={`p-1 rounded transition-colors ${tb.align === 'right' ? 'bg-th-accent text-th-accent-fg' : 'hover:bg-th-hover'}`}
             title="Align right"
           >
             <AlignRight className="w-3.5 h-3.5" />
@@ -447,13 +447,13 @@ const EditableTextBox: React.FC<{
               syncEditorContent(false);
               onDuplicate();
             }}
-            className="p-1 rounded hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+            className="p-1 rounded hover:bg-th-hover transition-colors"
             title="Copy / Duplicate text"
           >
             <Copy className="w-3.5 h-3.5" />
           </button>
 
-          <span className="w-px h-4 bg-[#DFD7C5] dark:bg-[#2E3C37] mx-0.5" />
+          <span className="w-px h-4 bg-th-border mx-0.5" />
 
           <label title="Text color" className="flex items-center cursor-pointer">
             <input
@@ -471,21 +471,21 @@ const EditableTextBox: React.FC<{
               onChange({ backgroundColor: e.target.value }, true);
               requestAnimationFrame(() => editorRef.current?.focus({ preventScroll: true }));
             }}
-            className="bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] rounded px-1 py-0.5 text-[11px] outline-none cursor-pointer"
+            className="bg-th-surface-2 text-th-fg rounded px-1 py-0.5 text-[11px] outline-none cursor-pointer"
           >
-            <option value="transparent" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+            <option value="transparent" className="bg-th-surface text-th-fg">
               No Fill
             </option>
-            <option value="rgba(28, 37, 34, 0.88)" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+            <option value="rgba(28, 37, 34, 0.88)" className="bg-th-surface text-th-fg">
               Forest Card
             </option>
-            <option value="rgba(245, 240, 230, 0.94)" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+            <option value="rgba(245, 240, 230, 0.94)" className="bg-th-surface text-th-fg">
               Cream Card
             </option>
-            <option value="rgba(200, 180, 138, 0.22)" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+            <option value="rgba(200, 180, 138, 0.22)" className="bg-th-surface text-th-fg">
               Sand Tint
             </option>
-            <option value="rgba(127, 140, 106, 0.20)" className="bg-[#FCFBF8] dark:bg-[#1C2522]">
+            <option value="rgba(127, 140, 106, 0.20)" className="bg-th-surface text-th-fg">
               Sage Tint
             </option>
           </select>
@@ -516,7 +516,7 @@ const EditableTextBox: React.FC<{
               onStartEdit();
             }}
             title="Edit text"
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1E3B2F] hover:bg-[#284D3E] dark:bg-[#C8B48A] dark:hover:bg-[#D5C198] text-[#F5F0E6] dark:text-[#141918] text-[11px] shadow-md transition-colors"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-th-accent hover:bg-th-accent-hover text-th-accent-fg text-[11px] shadow-md th-btn-pop transition-colors"
           >
             <Pencil className="w-3 h-3" />
             <span>Edit</span>
@@ -574,7 +574,7 @@ const EditableTextBox: React.FC<{
           onPointerUp={handleDragEnd}
           onPointerCancel={handleDragEnd}
           title="Drag to resize text box"
-          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-[#FCFBF8] border-2 border-[#C8B48A] cursor-nwse-resize shadow"
+          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-th-surface border-2 border-th-accent cursor-nwse-resize shadow"
         />
       )}
     </div>

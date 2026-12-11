@@ -1,4 +1,4 @@
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'midnight' | 'coastal' | 'astrox';
 
 export type PenToolType = 'pen' | 'pencil' | 'fountain' | 'brush' | 'highlighter' | 'laser';
 export type EraserToolType = 'stroke-eraser' | 'partial-eraser';
@@ -112,6 +112,9 @@ export interface ShapeObject {
   sides?: number; // number of sides for custom n-gon polygons (3..32)
   strokeColor: string;
   strokeWidth: number;
+  strokeStyle?: PenStrokeStyle;
+  strokeTool?: Exclude<PenToolType, 'laser'>;
+  textured?: boolean;
   fillColor: string; // 'transparent' or hex
   fillPattern?: ShapeFillPattern;
   opacity: number;
@@ -289,6 +292,7 @@ export interface LaserTrail {
   id: string;
   color: string;
   size: number;
+  blink?: boolean;
   points: Array<{ x: number; y: number; t: number }>;
 }
 
@@ -299,6 +303,7 @@ export interface AppPreferences {
   palmRejection: boolean;
   autoShapeRecognition: boolean;
   laserDurationMs: number;
+  laserBlink?: boolean;
   preferredEraserTool: EraserToolType;
   drawing: DrawingSettings;
   recentColors: string[];

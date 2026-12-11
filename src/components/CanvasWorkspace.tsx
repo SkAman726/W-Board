@@ -36,11 +36,14 @@ import {
 import {
   expandGroupSelection,
   getMaxZIndex,
-  getSelectionBounds,
+  getSelectionFrame,
   hitTestTopObject,
+  rotatePoint2D,
   rotateSelectedObjects,
+  scaleOrientedObject,
   scaleSelectedObjects,
   selectObjectsInPolygon,
+  type SelectionFrame,
   SpatialGridIndex,
   splitShapeByEraser,
   splitStrokeByEraser,
@@ -70,6 +73,7 @@ interface CanvasWorkspaceProps {
   eraserSize: number;
   preferredEraserTool: 'stroke-eraser' | 'partial-eraser';
   laserDurationMs: number;
+  laserBlink: boolean;
   manualShapeType: ShapeType;
   polygonConfig: PolygonConfig;
   shapeFillColor: string;
@@ -180,6 +184,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   eraserSize,
   preferredEraserTool,
   laserDurationMs,
+  laserBlink,
   manualShapeType,
   polygonConfig,
   shapeFillColor,
@@ -312,6 +317,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     activeTool,
     eraserSize,
     laserDurationMs,
+    laserBlink,
     smoothness,
     pressureSensitivityEnabled,
     pressureCurve,
@@ -324,6 +330,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     activeTool,
     eraserSize,
     laserDurationMs,
+    laserBlink,
     smoothness,
     pressureSensitivityEnabled,
     pressureCurve,
@@ -377,6 +384,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     startWorldY: number;
     initialContent: PageContentData;
     initialBounds: { minX: number; minY: number; maxX: number; maxY: number };
+    initialFrame: SelectionFrame;
     lastAngle: number;
   } | null>(null);
 
@@ -607,10 +615,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       (t) => t.points.length > 0 && now - t.points[t.points.length - 1].t < style.laserDurationMs
     );
     for (const trail of laserTrailsRef.current) {
-      drawLaserTrail(ctx, trail, now, style.laserDurationMs);
+      drawLaserTrail(ctx, trail, now, style.laserDurationMs, style.laserBlink);
     }
     if (activeLaserRef.current) {
-      drawLaserTrail(ctx, activeLaserRef.current, now, style.laserDurationMs);
+      drawLaserTrail(ctx, activeLaserRef.current, now, style.laserDurationMs, style.laserBlink);
     }
 
     // 5. Active Lasso Polygon
@@ -634,15 +642,20 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     // (Skip for text-only selections since TextBoxOverlay renders clean cursor / move-resize UI directly)
     const sel = selectedRefsRef.current;
     if (sel.length > 0 && !sel.every((r) => r.kind === 'text')) {
-      const bounds = getSelectionBounds(contentRef.current, sel);
-      if (bounds) {
+      const frame = getSelectionFrame(contentRef.current, sel);
+      if (frame) {
         const pad = 6 / vp.scale;
-        const bx = bounds.minX - pad;
-        const by = bounds.minY - pad;
-        const bw = bounds.maxX - bounds.minX + pad * 2;
-        const bh = bounds.maxY - bounds.minY + pad * 2;
+        const bx = frame.x - pad;
+        const by = frame.y - pad;
+        const bw = frame.width + pad * 2;
+        const bh = frame.height + pad * 2;
 
         ctx.save();
+        if (frame.rotation) {
+          ctx.translate(frame.cx, frame.cy);
+          ctx.rotate(frame.rotation);
+          ctx.translate(-frame.cx, -frame.cy);
+        }
         ctx.strokeStyle = '#3B82F6';
         ctx.lineWidth = 1.5 / vp.scale;
         ctx.setLineDash([5 / vp.scale, 3 / vp.scale]);
@@ -1022,31 +1035,35 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     }
   };
 
-  // Detect selection handle hit
+  // Detect selection handle hit in rotated local frame
   const hitTestSelectionHandle = (worldX: number, worldY: number): HandleType | null => {
     if (selectedRefsRef.current.length === 0) return null;
     if (selectedRefsRef.current.every((r) => r.kind === 'text')) return null;
-    const bounds = getSelectionBounds(contentRef.current, selectedRefsRef.current);
-    if (!bounds) return null;
+    const frame = getSelectionFrame(contentRef.current, selectedRefsRef.current);
+    if (!frame) return null;
+
+    const local = frame.rotation
+      ? rotatePoint2D(worldX, worldY, frame.cx, frame.cy, -frame.rotation)
+      : { x: worldX, y: worldY };
 
     const scale = viewportRef.current.scale;
     const pad = 6 / scale;
-    const bx = bounds.minX - pad;
-    const by = bounds.minY - pad;
-    const bw = bounds.maxX - bounds.minX + pad * 2;
-    const bh = bounds.maxY - bounds.minY + pad * 2;
+    const bx = frame.x - pad;
+    const by = frame.y - pad;
+    const bw = frame.width + pad * 2;
+    const bh = frame.height + pad * 2;
     const hitTol = 16 / scale;
 
-    if (Math.hypot(worldX - (bx + bw / 2), worldY - (by - 24 / scale)) <= hitTol) return 'rotate';
-    if (Math.hypot(worldX - bx, worldY - by) <= hitTol) return 'nw';
-    if (Math.hypot(worldX - (bx + bw), worldY - by) <= hitTol) return 'ne';
-    if (Math.hypot(worldX - bx, worldY - (by + bh)) <= hitTol) return 'sw';
-    if (Math.hypot(worldX - (bx + bw), worldY - (by + bh)) <= hitTol) return 'se';
-    if (Math.hypot(worldX - (bx + bw / 2), worldY - by) <= hitTol) return 'n';
-    if (Math.hypot(worldX - (bx + bw / 2), worldY - (by + bh)) <= hitTol) return 's';
-    if (Math.hypot(worldX - bx, worldY - (by + bh / 2)) <= hitTol) return 'w';
-    if (Math.hypot(worldX - (bx + bw), worldY - (by + bh / 2)) <= hitTol) return 'e';
-    if (worldX >= bx && worldX <= bx + bw && worldY >= by && worldY <= by + bh) return 'move';
+    if (Math.hypot(local.x - (bx + bw / 2), local.y - (by - 24 / scale)) <= hitTol) return 'rotate';
+    if (Math.hypot(local.x - bx, local.y - by) <= hitTol) return 'nw';
+    if (Math.hypot(local.x - (bx + bw), local.y - by) <= hitTol) return 'ne';
+    if (Math.hypot(local.x - bx, local.y - (by + bh)) <= hitTol) return 'sw';
+    if (Math.hypot(local.x - (bx + bw), local.y - (by + bh)) <= hitTol) return 'se';
+    if (Math.hypot(local.x - (bx + bw / 2), local.y - by) <= hitTol) return 'n';
+    if (Math.hypot(local.x - (bx + bw / 2), local.y - (by + bh)) <= hitTol) return 's';
+    if (Math.hypot(local.x - bx, local.y - (by + bh / 2)) <= hitTol) return 'w';
+    if (Math.hypot(local.x - (bx + bw), local.y - (by + bh / 2)) <= hitTol) return 'e';
+    if (local.x >= bx && local.x <= bx + bw && local.y >= by && local.y <= by + bh) return 'move';
     return null;
   };
 
@@ -1078,14 +1095,20 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         } else if (h.startsWith('shape:')) {
           const id = h.slice(6);
           const sh = curr.shapes.find((o) => o.id === id);
-          if (
-            sh &&
-            worldX >= sh.x - eraserSize &&
-            worldX <= sh.x + sh.width + eraserSize &&
-            worldY >= sh.y - eraserSize &&
-            worldY <= sh.y + sh.height + eraserSize
-          ) {
-            removedShapeIds.add(id);
+          if (sh) {
+            const scx = sh.x + sh.width / 2;
+            const scy = sh.y + sh.height / 2;
+            const local = sh.rotation
+              ? rotatePoint2D(worldX, worldY, scx, scy, -sh.rotation)
+              : { x: worldX, y: worldY };
+            if (
+              local.x >= sh.x - eraserSize &&
+              local.x <= sh.x + sh.width + eraserSize &&
+              local.y >= sh.y - eraserSize &&
+              local.y <= sh.y + sh.height + eraserSize
+            ) {
+              removedShapeIds.add(id);
+            }
           }
         }
       }
@@ -1227,16 +1250,15 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         selectedRefsRef.current.length === 1 && selectedRefsRef.current[0].kind === 'shape';
       const directHandle = hitTestSelectionHandle(world.x, world.y);
       if (directHandle && (directHandle !== 'move' || isSelectedShape)) {
-        const bounds = getSelectionBounds(contentRef.current, selectedRefsRef.current)!;
-        const cx = (bounds.minX + bounds.maxX) / 2;
-        const cy = (bounds.minY + bounds.maxY) / 2;
+        const frame = getSelectionFrame(contentRef.current, selectedRefsRef.current)!;
         transformSessionRef.current = {
           handle: directHandle,
           startWorldX: world.x,
           startWorldY: world.y,
           initialContent: structuredClone(contentRef.current),
-          initialBounds: bounds,
-          lastAngle: Math.atan2(world.y - cy, world.x - cx),
+          initialBounds: frame.worldBounds,
+          initialFrame: frame,
+          lastAngle: Math.atan2(world.y - frame.cy, world.x - frame.cx),
         };
         return;
       }
@@ -1302,16 +1324,15 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     if (effectiveTool === 'select' || effectiveTool === 'lasso') {
       const handle = hitTestSelectionHandle(world.x, world.y);
       if (handle) {
-        const bounds = getSelectionBounds(contentRef.current, selectedRefsRef.current)!;
-        const cx = (bounds.minX + bounds.maxX) / 2;
-        const cy = (bounds.minY + bounds.maxY) / 2;
+        const frame = getSelectionFrame(contentRef.current, selectedRefsRef.current)!;
         transformSessionRef.current = {
           handle,
           startWorldX: world.x,
           startWorldY: world.y,
           initialContent: structuredClone(contentRef.current),
-          initialBounds: bounds,
-          lastAngle: Math.atan2(world.y - cy, world.x - cx),
+          initialBounds: frame.worldBounds,
+          initialFrame: frame,
+          lastAngle: Math.atan2(world.y - frame.cy, world.x - frame.cx),
         };
         return;
       }
@@ -1321,17 +1342,16 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         if (hit) {
           const expanded = expandGroupSelection(contentRef.current, [hit]);
           onSelectionChange(expanded);
-          const bounds = getSelectionBounds(contentRef.current, expanded);
-          if (bounds) {
-            const cx = (bounds.minX + bounds.maxX) / 2;
-            const cy = (bounds.minY + bounds.maxY) / 2;
+          const frame = getSelectionFrame(contentRef.current, expanded);
+          if (frame) {
             transformSessionRef.current = {
               handle: 'move',
               startWorldX: world.x,
               startWorldY: world.y,
               initialContent: structuredClone(contentRef.current),
-              initialBounds: bounds,
-              lastAngle: Math.atan2(world.y - cy, world.x - cx),
+              initialBounds: frame.worldBounds,
+              initialFrame: frame,
+              lastAngle: Math.atan2(world.y - frame.cy, world.x - frame.cx),
             };
           }
         } else {
@@ -1380,12 +1400,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       return;
     }
 
-    // Laser Pointer (ephemeral tapered comet stroke)
+    // Laser Pointer (ephemeral symmetric glowing beam)
     if (effectiveTool === 'laser') {
       const trail: LaserTrail = {
         id: `laser-${Date.now()}`,
         color: color || '#EF4444',
         size: Math.max(4, size),
+        blink: toolStyleRef.current.laserBlink,
         points: [{ x: world.x, y: world.y, t: now }],
       };
       activeLaserRef.current = trail;
@@ -1549,8 +1570,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
                   sh.points &&
                   sh.points.length > 0
                 ) {
-                  anchorX = sh.points[0].x;
-                  anchorY = sh.points[0].y;
+                  const scx = sh.x + sh.width / 2;
+                  const scy = sh.y + sh.height / 2;
+                  const p0 = sh.rotation
+                    ? rotatePoint2D(sh.points[0].x, sh.points[0].y, scx, scy, sh.rotation)
+                    : sh.points[0];
+                  anchorX = p0.x;
+                  anchorY = p0.y;
                 } else {
                   anchorX = sh.x;
                   anchorY = sh.y;
@@ -1565,91 +1591,131 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         }
         next = translateSelectedObjects(sess.initialContent, sel, dx, dy);
       } else if (sess.handle === 'rotate') {
-        const cx = (sess.initialBounds.minX + sess.initialBounds.maxX) / 2;
-        const cy = (sess.initialBounds.minY + sess.initialBounds.maxY) / 2;
+        const cx = sess.initialFrame.cx;
+        const cy = sess.initialFrame.cy;
         const angle = Math.atan2(world.y - cy, world.x - cx);
-        const delta = angle - sess.lastAngle;
+        let delta = angle - sess.lastAngle;
+        if (e.shiftKey) {
+          const snapStep = Math.PI / 12; // 15° increments
+          const targetRot = Math.round((sess.initialFrame.rotation + delta) / snapStep) * snapStep;
+          delta = targetRot - sess.initialFrame.rotation;
+        }
         next = rotateSelectedObjects(sess.initialContent, sel, cx, cy, delta);
       } else {
-        const b = sess.initialBounds;
-        const bw = Math.max(10, b.maxX - b.minX);
-        const bh = Math.max(10, b.maxY - b.minY);
-        let originX = b.minX;
-        let originY = b.minY;
-        let sx = 1;
-        let sy = 1;
         const isCorner =
           sess.handle === 'nw' || sess.handle === 'ne' || sess.handle === 'sw' || sess.handle === 'se';
-
-        let targetX = world.x;
-        let targetY = world.y;
-        if (snapToGridRef.current && sel.every((r) => r.kind === 'shape')) {
-          const grid = getPaperGridStep(pageRef.current.paperStyle);
-          if (grid) {
-            targetX = snapCoord(targetX, grid.stepX);
-            targetY = snapCoord(targetY, grid.stepY);
-          }
-        }
-
-        if (sess.handle === 'se') {
-          originX = b.minX;
-          originY = b.minY;
-          sx = (targetX - originX) / bw;
-          sy = (targetY - originY) / bh;
-        } else if (sess.handle === 'nw') {
-          originX = b.maxX;
-          originY = b.maxY;
-          sx = (originX - targetX) / bw;
-          sy = (originY - targetY) / bh;
-        } else if (sess.handle === 'ne') {
-          originX = b.minX;
-          originY = b.maxY;
-          sx = (targetX - originX) / bw;
-          sy = (originY - targetY) / bh;
-        } else if (sess.handle === 'sw') {
-          originX = b.maxX;
-          originY = b.minY;
-          sx = (originX - targetX) / bw;
-          sy = (targetY - originY) / bh;
-        } else if (sess.handle === 'e') {
-          originX = b.minX;
-          originY = (b.minY + b.maxY) / 2;
-          sx = (targetX - originX) / bw;
-          sy = 1;
-        } else if (sess.handle === 'w') {
-          originX = b.maxX;
-          originY = (b.minY + b.maxY) / 2;
-          sx = (originX - targetX) / bw;
-          sy = 1;
-        } else if (sess.handle === 's') {
-          originX = (b.minX + b.maxX) / 2;
-          originY = b.minY;
-          sx = 1;
-          sy = (targetY - originY) / bh;
-        } else if (sess.handle === 'n') {
-          originX = (b.minX + b.maxX) / 2;
-          originY = b.maxY;
-          sx = 1;
-          sy = (originY - targetY) / bh;
-        }
-
-        // Preserve aspect ratio by default on corner drags for images (Shift toggles free-stretch)
         const onlyImagesSelected = sel.length > 0 && sel.every((r) => r.kind === 'image');
         const lockAspect = isCorner && (onlyImagesSelected ? !e.shiftKey : e.shiftKey);
-        if (lockAspect) {
-          const uniform = Math.max(0.05, Math.max(sx, sy));
-          sx = uniform;
-          sy = uniform;
-        } else {
-          sx = Math.max(0.05, sx);
-          sy = Math.max(0.05, sy);
-        }
 
-        next = scaleSelectedObjects(sess.initialContent, sel, originX, originY, sx, sy);
+        if (sess.initialFrame.isOrientedSingle && sel.length === 1) {
+          const localPt = sess.initialFrame.rotation
+            ? rotatePoint2D(
+                world.x,
+                world.y,
+                sess.initialFrame.cx,
+                sess.initialFrame.cy,
+                -sess.initialFrame.rotation
+              )
+            : { x: world.x, y: world.y };
+          let targetX = localPt.x;
+          let targetY = localPt.y;
+          if (
+            snapToGridRef.current &&
+            sel[0].kind === 'shape' &&
+            Math.abs(sess.initialFrame.rotation) < 1e-4
+          ) {
+            const grid = getPaperGridStep(pageRef.current.paperStyle);
+            if (grid) {
+              targetX = snapCoord(targetX, grid.stepX);
+              targetY = snapCoord(targetY, grid.stepY);
+            }
+          }
+          next = scaleOrientedObject(
+            sess.initialContent,
+            sel[0],
+            sess.initialFrame,
+            sess.handle,
+            targetX,
+            targetY,
+            lockAspect
+          );
+        } else {
+          const b = sess.initialBounds;
+          const bw = Math.max(10, b.maxX - b.minX);
+          const bh = Math.max(10, b.maxY - b.minY);
+          let originX = b.minX;
+          let originY = b.minY;
+          let sx = 1;
+          let sy = 1;
+
+          let targetX = world.x;
+          let targetY = world.y;
+          if (snapToGridRef.current && sel.every((r) => r.kind === 'shape')) {
+            const grid = getPaperGridStep(pageRef.current.paperStyle);
+            if (grid) {
+              targetX = snapCoord(targetX, grid.stepX);
+              targetY = snapCoord(targetY, grid.stepY);
+            }
+          }
+
+          if (sess.handle === 'se') {
+            originX = b.minX;
+            originY = b.minY;
+            sx = (targetX - originX) / bw;
+            sy = (targetY - originY) / bh;
+          } else if (sess.handle === 'nw') {
+            originX = b.maxX;
+            originY = b.maxY;
+            sx = (originX - targetX) / bw;
+            sy = (originY - targetY) / bh;
+          } else if (sess.handle === 'ne') {
+            originX = b.minX;
+            originY = b.maxY;
+            sx = (targetX - originX) / bw;
+            sy = (originY - targetY) / bh;
+          } else if (sess.handle === 'sw') {
+            originX = b.maxX;
+            originY = b.minY;
+            sx = (originX - targetX) / bw;
+            sy = (targetY - originY) / bh;
+          } else if (sess.handle === 'e') {
+            originX = b.minX;
+            originY = (b.minY + b.maxY) / 2;
+            sx = (targetX - originX) / bw;
+            sy = 1;
+          } else if (sess.handle === 'w') {
+            originX = b.maxX;
+            originY = (b.minY + b.maxY) / 2;
+            sx = (originX - targetX) / bw;
+            sy = 1;
+          } else if (sess.handle === 's') {
+            originX = (b.minX + b.maxX) / 2;
+            originY = b.minY;
+            sx = 1;
+            sy = (targetY - originY) / bh;
+          } else if (sess.handle === 'n') {
+            originX = (b.minX + b.maxX) / 2;
+            originY = b.maxY;
+            sx = 1;
+            sy = (originY - targetY) / bh;
+          }
+
+          if (lockAspect) {
+            const uniform = Math.max(0.05, Math.max(sx, sy));
+            sx = uniform;
+            sy = uniform;
+          } else {
+            sx = Math.max(0.05, sx);
+            sy = Math.max(0.05, sy);
+          }
+
+          next = scaleSelectedObjects(sess.initialContent, sel, originX, originY, sx, sy);
+        }
       }
 
       contentRef.current = next;
       redrawCommitted();
+      scheduleActiveRender();
       onPreviewContent(next);
       return;
     }
@@ -2018,20 +2084,33 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     activeTool === 'partial-eraser';
 
   const activeHoverHandle = selectedRefs.length > 0 ? hoveredHandle : null;
-  const handleCursorClass =
-    activeHoverHandle === 'nw' || activeHoverHandle === 'se'
-      ? 'cursor-nwse-resize'
-      : activeHoverHandle === 'ne' || activeHoverHandle === 'sw'
-        ? 'cursor-nesw-resize'
-        : activeHoverHandle === 'n' || activeHoverHandle === 's'
-          ? 'cursor-ns-resize'
-          : activeHoverHandle === 'e' || activeHoverHandle === 'w'
-            ? 'cursor-ew-resize'
-            : activeHoverHandle === 'rotate'
-              ? 'cursor-grab active:cursor-grabbing'
-              : activeHoverHandle === 'move'
-                ? 'cursor-move'
-                : null;
+  const activeSelectionRotationDeg = useMemo(() => {
+    if (selectedRefs.length !== 1) return 0;
+    const frame = getSelectionFrame(content, selectedRefs);
+    return frame ? (frame.rotation * 180) / Math.PI : 0;
+  }, [content, selectedRefs]);
+
+  const handleCursorClass = (() => {
+    if (!activeHoverHandle) return null;
+    if (activeHoverHandle === 'rotate') return 'cursor-grab active:cursor-grabbing';
+    if (activeHoverHandle === 'move') return 'cursor-move';
+    const baseAngles: Record<'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w', number> = {
+      e: 0,
+      w: 0,
+      se: 45,
+      nw: 45,
+      s: 90,
+      n: 90,
+      sw: 135,
+      ne: 135,
+    };
+    const totalDeg = (((baseAngles[activeHoverHandle] + activeSelectionRotationDeg) % 180) + 180) % 180;
+    const sector = Math.round(totalDeg / 45) % 4;
+    if (sector === 0) return 'cursor-ew-resize';
+    if (sector === 1) return 'cursor-nwse-resize';
+    if (sector === 2) return 'cursor-ns-resize';
+    return 'cursor-nesw-resize';
+  })();
 
   const cursorClass =
     spacePressed || activeTool === 'pan'

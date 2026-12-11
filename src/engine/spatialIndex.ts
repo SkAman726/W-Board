@@ -57,20 +57,10 @@ export class SpatialGridIndex {
       this.insert(`shape:${sh.id}`, getShapeBoundingBox(sh));
     }
     for (const tb of content.textBoxes) {
-      this.insert(`text:${tb.id}`, {
-        minX: tb.x,
-        minY: tb.y,
-        maxX: tb.x + tb.width,
-        maxY: tb.y + tb.height,
-      });
+      this.insert(`text:${tb.id}`, getRotatedRectBounds(tb.x, tb.y, tb.width, tb.height, tb.rotation || 0));
     }
     for (const im of content.images) {
-      this.insert(`image:${im.id}`, {
-        minX: im.x,
-        minY: im.y,
-        maxX: im.x + im.width,
-        maxY: im.y + im.height,
-      });
+      this.insert(`image:${im.id}`, getRotatedRectBounds(im.x, im.y, im.width, im.height, im.rotation || 0));
     }
   }
 
@@ -204,7 +194,7 @@ export function splitStrokeByEraser(
   return { modified: true, replacements };
 }
 
-function rotatePoint2D(
+export function rotatePoint2D(
   x: number,
   y: number,
   cx: number,
@@ -220,6 +210,39 @@ function rotatePoint2D(
     x: cx + dx * cos - dy * sin,
     y: cy + dx * sin + dy * cos,
   };
+}
+
+function getRotatedRectBounds(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  rotation: number,
+  extraPoints?: Array<{ x: number; y: number }>
+): BoundingBox {
+  const cx = x + width / 2;
+  const cy = y + height / 2;
+  const pts: Array<{ x: number; y: number }> = [
+    { x, y },
+    { x: x + width, y },
+    { x: x + width, y: y + height },
+    { x, y: y + height },
+  ];
+  if (extraPoints && extraPoints.length > 0) {
+    pts.push(...extraPoints);
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of pts) {
+    const r = rotatePoint2D(pt.x, pt.y, cx, cy, rotation);
+    if (r.x < minX) minX = r.x;
+    if (r.y < minY) minY = r.y;
+    if (r.x > maxX) maxX = r.x;
+    if (r.y > maxY) maxY = r.y;
+  }
+  return { minX, minY, maxX, maxY };
 }
 
 export function getShapeBoundingBox(sh: ShapeObject): BoundingBox {
@@ -342,7 +365,9 @@ export function convertShapeToOutlineStrokes(
     const sampled = samplePolylinePoints(transformed, closed, 4);
     const stroke: StrokeObject = {
       id: `${shape.id}-e${suffix}-${Date.now().toString(36)}`,
-      tool: 'pen',
+      tool: shape.strokeTool ?? 'pen',
+      strokeStyle: shape.strokeStyle,
+      textured: shape.textured,
       color: shape.strokeColor,
       size: shape.strokeWidth,
       opacity: shape.opacity,
@@ -520,17 +545,89 @@ export function getObjectBounds(
   }
   if (ref.kind === 'shape') {
     const sh = content.shapes.find((o) => o.id === ref.id);
-    return sh ? { minX: sh.x, minY: sh.y, maxX: sh.x + sh.width, maxY: sh.y + sh.height } : null;
+    return sh
+      ? getRotatedRectBounds(sh.x, sh.y, sh.width, sh.height, sh.rotation || 0, sh.points)
+      : null;
   }
   if (ref.kind === 'text') {
     const tb = content.textBoxes.find((o) => o.id === ref.id);
-    return tb ? { minX: tb.x, minY: tb.y, maxX: tb.x + tb.width, maxY: tb.y + tb.height } : null;
+    return tb
+      ? getRotatedRectBounds(tb.x, tb.y, tb.width, tb.height, tb.rotation || 0)
+      : null;
   }
   if (ref.kind === 'image') {
     const im = content.images.find((o) => o.id === ref.id);
-    return im ? { minX: im.x, minY: im.y, maxX: im.x + im.width, maxY: im.y + im.height } : null;
+    return im
+      ? getRotatedRectBounds(im.x, im.y, im.width, im.height, im.rotation || 0)
+      : null;
   }
   return null;
+}
+
+export interface SelectionFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cx: number;
+  cy: number;
+  rotation: number;
+  isOrientedSingle: boolean;
+  worldBounds: BoundingBox;
+}
+
+export function getSelectionFrame(
+  content: PageContentData,
+  selected: SelectedObjectRef[]
+): SelectionFrame | null {
+  if (selected.length === 0) return null;
+  if (selected.length === 1 && selected[0].kind === 'shape') {
+    const sh = content.shapes.find((o) => o.id === selected[0].id);
+    if (!sh) return null;
+    const rotation = sh.rotation || 0;
+    return {
+      x: sh.x,
+      y: sh.y,
+      width: sh.width,
+      height: sh.height,
+      cx: sh.x + sh.width / 2,
+      cy: sh.y + sh.height / 2,
+      rotation,
+      isOrientedSingle: true,
+      worldBounds: getRotatedRectBounds(sh.x, sh.y, sh.width, sh.height, rotation, sh.points),
+    };
+  }
+  if (selected.length === 1 && selected[0].kind === 'image') {
+    const im = content.images.find((o) => o.id === selected[0].id);
+    if (!im) return null;
+    const rotation = im.rotation || 0;
+    return {
+      x: im.x,
+      y: im.y,
+      width: im.width,
+      height: im.height,
+      cx: im.x + im.width / 2,
+      cy: im.y + im.height / 2,
+      rotation,
+      isOrientedSingle: true,
+      worldBounds: getRotatedRectBounds(im.x, im.y, im.width, im.height, rotation),
+    };
+  }
+  const worldBounds = getSelectionBounds(content, selected);
+  if (!worldBounds) return null;
+  const width = worldBounds.maxX - worldBounds.minX;
+  const height = worldBounds.maxY - worldBounds.minY;
+  return {
+    x: worldBounds.minX,
+    y: worldBounds.minY,
+    width,
+    height,
+    cx: worldBounds.minX + width / 2,
+    cy: worldBounds.minY + height / 2,
+    rotation: 0,
+    isOrientedSingle: false,
+    worldBounds,
+  };
 }
 
 export function getSelectionBounds(
@@ -617,11 +714,14 @@ export function hitTestTopObject(
     }
   }
   for (const sh of content.shapes) {
+    const scx = sh.x + sh.width / 2;
+    const scy = sh.y + sh.height / 2;
+    const lp = sh.rotation ? rotatePoint2D(x, y, scx, scy, -sh.rotation) : { x, y };
     if (
-      x >= sh.x - tolerance &&
-      x <= sh.x + sh.width + tolerance &&
-      y >= sh.y - tolerance &&
-      y <= sh.y + sh.height + tolerance
+      lp.x >= sh.x - tolerance &&
+      lp.x <= sh.x + sh.width + tolerance &&
+      lp.y >= sh.y - tolerance &&
+      lp.y <= sh.y + sh.height + tolerance
     ) {
       hits.push({ ref: { kind: 'shape', id: sh.id }, z: sh.zIndex });
     }
@@ -632,7 +732,10 @@ export function hitTestTopObject(
     }
   }
   for (const im of content.images) {
-    if (x >= im.x && x <= im.x + im.width && y >= im.y && y <= im.y + im.height) {
+    const icx = im.x + im.width / 2;
+    const icy = im.y + im.height / 2;
+    const lp = im.rotation ? rotatePoint2D(x, y, icx, icy, -im.rotation) : { x, y };
+    if (lp.x >= im.x && lp.x <= im.x + im.width && lp.y >= im.y && lp.y <= im.y + im.height) {
       hits.push({ ref: { kind: 'image', id: im.id }, z: im.zIndex - (im.isPdfBackground ? 500 : 0) });
     }
   }
@@ -802,6 +905,111 @@ export function scaleSelectedObjects(
   };
 }
 
+export function scaleOrientedObject(
+  content: PageContentData,
+  ref: SelectedObjectRef,
+  initialFrame: SelectionFrame,
+  handle: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w',
+  localTargetX: number,
+  localTargetY: number,
+  lockAspect: boolean
+): PageContentData {
+  const { x: x0, y: y0, width: rawW0, height: rawH0, cx: cx0, cy: cy0, rotation } = initialFrame;
+  const w0 = Math.max(2, rawW0);
+  const h0 = Math.max(2, rawH0);
+
+  let sx = 1;
+  let sy = 1;
+  if (handle === 'se') {
+    sx = (localTargetX - x0) / w0;
+    sy = (localTargetY - y0) / h0;
+  } else if (handle === 'nw') {
+    sx = (x0 + w0 - localTargetX) / w0;
+    sy = (y0 + h0 - localTargetY) / h0;
+  } else if (handle === 'ne') {
+    sx = (localTargetX - x0) / w0;
+    sy = (y0 + h0 - localTargetY) / h0;
+  } else if (handle === 'sw') {
+    sx = (x0 + w0 - localTargetX) / w0;
+    sy = (localTargetY - y0) / h0;
+  } else if (handle === 'e') {
+    sx = (localTargetX - x0) / w0;
+    sy = 1;
+  } else if (handle === 'w') {
+    sx = (x0 + w0 - localTargetX) / w0;
+    sy = 1;
+  } else if (handle === 's') {
+    sx = 1;
+    sy = (localTargetY - y0) / h0;
+  } else if (handle === 'n') {
+    sx = 1;
+    sy = (y0 + h0 - localTargetY) / h0;
+  }
+
+  if (lockAspect) {
+    const uniform = Math.max(0.05, Math.max(sx, sy));
+    sx = uniform;
+    sy = uniform;
+  } else {
+    sx = Math.max(0.05, sx);
+    sy = Math.max(0.05, sy);
+  }
+
+  const resizesX = handle !== 'n' && handle !== 's';
+  const resizesY = handle !== 'e' && handle !== 'w';
+  const movesLeft = handle === 'nw' || handle === 'w' || handle === 'sw';
+  const movesTop = handle === 'nw' || handle === 'n' || handle === 'ne';
+
+  const computeFinalRect = (minW: number, minH: number) => {
+    const newW = resizesX ? Math.max(minW, w0 * sx) : rawW0;
+    const newH = resizesY ? Math.max(minH, h0 * sy) : rawH0;
+    const newLocalX = movesLeft ? x0 + rawW0 - newW : x0;
+    const newLocalY = movesTop ? y0 + rawH0 - newH : y0;
+    const newLocalCx = newLocalX + newW / 2;
+    const newLocalCy = newLocalY + newH / 2;
+    const newWorldCenter = rotatePoint2D(newLocalCx, newLocalCy, cx0, cy0, rotation);
+    return {
+      x: newWorldCenter.x - newW / 2,
+      y: newWorldCenter.y - newH / 2,
+      width: newW,
+      height: newH,
+    };
+  };
+
+  if (ref.kind === 'shape') {
+    return {
+      ...content,
+      shapes: content.shapes.map((sh) => {
+        if (sh.id !== ref.id) return sh;
+        const isLine = sh.shapeType === 'line' || sh.shapeType === 'arrow';
+        const rect = computeFinalRect(isLine ? 2 : 8, isLine ? 2 : 8);
+        return {
+          ...sh,
+          ...rect,
+          points: sh.points?.map((p) => {
+            const u = rawW0 > 1e-3 ? (p.x - x0) / rawW0 : 0.5;
+            const v = rawH0 > 1e-3 ? (p.y - y0) / rawH0 : 0.5;
+            return {
+              x: rect.x + u * rect.width,
+              y: rect.y + v * rect.height,
+            };
+          }),
+        };
+      }),
+    };
+  }
+
+  if (ref.kind === 'image') {
+    const rect = computeFinalRect(24, 24);
+    return {
+      ...content,
+      images: content.images.map((im) => (im.id === ref.id ? { ...im, ...rect } : im)),
+    };
+  }
+
+  return content;
+}
+
 export function rotateSelectedObjects(
   content: PageContentData,
   selected: SelectedObjectRef[],
@@ -829,26 +1037,16 @@ export function rotateSelectedObjects(
     }),
     shapes: content.shapes.map((sh) => {
       if (!idMap.has(`shape:${sh.id}`)) return sh;
-      if (sh.points && (sh.shapeType === 'line' || sh.shapeType === 'arrow' || sh.shapeType === 'polygon')) {
-        const pts = sh.points.map((p) => rotPt(p.x, p.y));
-        const xs = pts.map((p) => p.x);
-        const ys = pts.map((p) => p.y);
-        return {
-          ...sh,
-          points: pts,
-          x: Math.min(...xs),
-          y: Math.min(...ys),
-          width: Math.max(2, Math.max(...xs) - Math.min(...xs)),
-          height: Math.max(2, Math.max(...ys) - Math.min(...ys)),
-        };
-      }
       const scx = sh.x + sh.width / 2;
       const scy = sh.y + sh.height / 2;
       const nc = rotPt(scx, scy);
+      const dx = nc.x - scx;
+      const dy = nc.y - scy;
       return {
         ...sh,
-        x: nc.x - sh.width / 2,
-        y: nc.y - sh.height / 2,
+        x: sh.x + dx,
+        y: sh.y + dy,
+        points: sh.points?.map((p) => ({ x: p.x + dx, y: p.y + dy })),
         rotation: (sh.rotation || 0) + deltaRad,
       };
     }),
@@ -908,26 +1106,16 @@ export function flipSelectedObjects(
     }),
     shapes: content.shapes.map((sh) => {
       if (!idMap.has(`shape:${sh.id}`)) return sh;
-      if (sh.points && (sh.shapeType === 'line' || sh.shapeType === 'arrow' || sh.shapeType === 'polygon')) {
-        const pts = sh.points.map((p) => flipPt(p.x, p.y));
-        const xs = pts.map((p) => p.x);
-        const ys = pts.map((p) => p.y);
-        return {
-          ...sh,
-          points: pts,
-          x: Math.min(...xs),
-          y: Math.min(...ys),
-          width: Math.max(2, Math.max(...xs) - Math.min(...xs)),
-          height: Math.max(2, Math.max(...ys) - Math.min(...ys)),
-        };
-      }
       const scx = sh.x + sh.width / 2;
       const scy = sh.y + sh.height / 2;
       const nc = flipPt(scx, scy);
+      const dx = nc.x - scx;
+      const dy = nc.y - scy;
       return {
         ...sh,
-        x: nc.x - sh.width / 2,
-        y: nc.y - sh.height / 2,
+        x: sh.x + dx,
+        y: sh.y + dy,
+        points: sh.points?.map((p) => ({ x: p.x + dx, y: p.y + dy })),
         rotation: -(sh.rotation || 0),
         flipX: isH ? !sh.flipX : sh.flipX,
         flipY: isH ? sh.flipY : !sh.flipY,

@@ -31,9 +31,9 @@ export const PaperPatternPreviewSvg: React.FC<PaperPatternPreviewProps> = ({
   dark = true,
   className = 'w-full h-9',
 }) => {
-  const stroke = dark ? 'rgba(245,240,230,0.42)' : 'rgba(30,59,47,0.38)';
-  const subtle = dark ? 'rgba(245,240,230,0.18)' : 'rgba(30,59,47,0.15)';
-  const accent = dark ? 'rgba(200,180,138,0.65)' : 'rgba(138,118,80,0.65)';
+  const stroke = dark ? 'rgba(245,240,230,0.42)' : 'rgba(20,30,36,0.36)';
+  const subtle = dark ? 'rgba(245,240,230,0.18)' : 'rgba(20,30,36,0.15)';
+  const accent = 'var(--th-accent)';
 
   return (
     <svg

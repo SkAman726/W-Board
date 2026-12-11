@@ -1,8 +1,17 @@
 {
-  "name": "W-Board",
-  "description": "Advanced digital note-taking and handwriting studio with infinite canvas, graphic tablet pressure ink engine, geometric shape recognition, OneNote-style organization, cloud sync, real-time collaboration, and optional handwriting OCR.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  "version": "1.4.1",
+  "title": "W Board 1.4.1",
+  "summary": "Upgraded glowing laser pointer with duration and blink controls, 5 full-app themes with visual previews, and improved shape recognition and rotation.",
+  "features": [
+    "Added 5 full-app themes in Drawing & Theme Settings with visual-only theme previews",
+    "Upgraded Laser Pointer with a brighter glowing beam and symmetric rounded ends",
+    "Added Laser settings popover for beam width, screen duration, and blinking mode",
+    "Replaced Fountain Pen with Laser on the radial tool wheel",
+    "Simplified pen style selector to clean visual previews without text labels"
+  ],
+  "fixes": [
+    "Preserved dotted, dashed, and pencil stroke styles when converting strokes with shape recognition",
+    "Moved the floating selection toolbar higher so it no longer overlaps the shape rotation handle",
+    "Synced resize handles to rotate accurately alongside rotated shapes"
   ]
 }

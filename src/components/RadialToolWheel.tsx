@@ -177,6 +177,8 @@ interface RadialToolWheelProps {
   smoothness: number;
   pencilTextured: boolean;
   eraserSize: number;
+  laserDurationMs: number;
+  laserBlink: boolean;
   preferredEraserTool: 'stroke-eraser' | 'partial-eraser';
   canUndo: boolean;
   canRedo: boolean;
@@ -190,6 +192,8 @@ interface RadialToolWheelProps {
   onChangeSize: (val: number) => void;
   onChangeOpacity: (val: number) => void;
   onChangeSmoothness: (val: number) => void;
+  onChangeLaserDurationMs: (ms: number) => void;
+  onChangeLaserBlink: (blink: boolean) => void;
   onOpenDrawingSettings?: () => void;
   onChangePencilTextured: (val: boolean) => void;
   onChangeEraserSize: (val: number) => void;
@@ -474,10 +478,10 @@ const EditablePxValue: React.FC<{
             if (e.key === 'Enter') commit();
             if (e.key === 'Escape') setEditing(false);
           }}
-          className="w-14 px-1.5 py-0.5 text-right rounded bg-[#EFE9DC] dark:bg-[#141A18] border border-[#7F8C6A] dark:border-[#C8B48A] font-sans tabular-nums text-[11px] font-semibold text-[#1A2420] dark:text-[#F5F0E6] outline-none"
+          className="w-14 px-1.5 py-0.5 text-right rounded bg-th-surface-2 border border-th-accent font-sans tabular-nums text-[11px] font-semibold text-th-fg outline-none"
           aria-label="Enter exact pixel width"
         />
-        <span className="font-sans text-[10px] text-[#6B7870] dark:text-[#8E9B93]">px</span>
+        <span className="font-sans text-[10px] text-th-muted">px</span>
       </span>
     );
   }
@@ -490,7 +494,7 @@ const EditablePxValue: React.FC<{
         setEditing(true);
       }}
       title="Click to type exact px width"
-      className="px-1.5 py-0.5 -mr-1 rounded font-sans tabular-nums font-semibold text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#C8B48A]/20 hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] border border-transparent hover:border-[#C8B48A]/40 transition-colors cursor-text"
+      className="px-1.5 py-0.5 -mr-1 rounded font-sans tabular-nums font-semibold text-th-fg hover:bg-th-accent/15 hover:text-th-accent border border-transparent hover:border-th-accent/40 transition-colors cursor-text"
     >
       {decimals > 0 ? value.toFixed(decimals) : Math.round(value)} px
     </button>
@@ -506,7 +510,18 @@ const WidthStrokePreview: React.FC<{
   opacity: number;
   activeTool: CanvasToolType;
   penStrokeStyle?: PenStrokeStyle;
-}> = ({ isEraser, eraserMode, size, eraserSize, color, opacity, activeTool, penStrokeStyle = 'solid' }) => {
+  laserBlink?: boolean;
+}> = ({
+  isEraser,
+  eraserMode,
+  size,
+  eraserSize,
+  color,
+  opacity,
+  activeTool,
+  penStrokeStyle = 'solid',
+  laserBlink = false,
+}) => {
   const isLightStroke = (() => {
     const clean = color.replace('#', '');
     if (clean.length !== 6) return false;
@@ -520,7 +535,7 @@ const WidthStrokePreview: React.FC<{
     const visualRadius = Math.min(22, Math.max(3, eraserSize * 0.5));
     const accent = eraserMode === 'partial-eraser' ? '#C8B48A' : '#E07A5F';
     return (
-      <div className="h-14 w-full rounded-xl bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#283530] flex items-center justify-center overflow-hidden relative">
+      <div className="h-14 w-full rounded-xl bg-th-surface-2 border border-th-border flex items-center justify-center overflow-hidden relative">
         <div
           className="rounded-full transition-all duration-100"
           style={{
@@ -547,21 +562,48 @@ const WidthStrokePreview: React.FC<{
     <div
       className={`h-14 w-full rounded-xl border flex items-center justify-center overflow-hidden relative ${
         isLightStroke || isLaser
-          ? 'bg-[#141918] border-[#2E3C37]'
-          : 'bg-[#F5F0E6] dark:bg-[#24312C] border-[#DFD7C5] dark:border-[#32423D]'
+          ? 'bg-[#12161E] border-th-border'
+          : 'bg-th-surface-2 border-th-border'
       }`}
     >
       <svg viewBox="0 0 200 56" className="w-full h-full" aria-hidden="true">
         {isLaser ? (
           (() => {
-            const headR = Math.min(8.5, Math.max(2.6, strokeW * 0.55));
+            const beamW = Math.min(13, Math.max(2.6, strokeW));
             const laserStrokeColor = color || '#EF4444';
+            const pathD = 'M 24 34 C 60 12, 98 44, 136 26 C 154 18, 166 23, 176 28';
             return (
-              <path
-                d={`M 22 36 C 62 35, 96 42, 134 25 C 154 16, 168 ${22 - headR * 0.45}, 178 ${26 - headR} A ${headR} ${headR} 0 1 1 178 ${26 + headR} C 166 ${25 + headR * 0.7}, 152 ${21 + headR * 0.4}, 134 ${28 + headR * 0.45} C 96 45, 62 37, 22 36 Z`}
-                fill={laserStrokeColor}
-                style={{ filter: `drop-shadow(0 0 ${Math.max(2.5, headR * 0.7)}px ${laserStrokeColor})` }}
-              />
+              <g className={laserBlink ? 'animate-laser-blink' : undefined}>
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke={laserStrokeColor}
+                  strokeOpacity={0.34}
+                  strokeWidth={beamW * 2.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ filter: `drop-shadow(0 0 ${Math.max(4, beamW * 1.1)}px ${laserStrokeColor})` }}
+                />
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke={laserStrokeColor}
+                  strokeOpacity={0.96}
+                  strokeWidth={beamW * 1.15}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ filter: `drop-shadow(0 0 ${Math.max(2.5, beamW * 0.7)}px ${laserStrokeColor})` }}
+                />
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke="#FFFFFF"
+                  strokeOpacity={0.94}
+                  strokeWidth={Math.max(1.2, beamW * 0.44)}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </g>
             );
           })()
         ) : (
@@ -592,6 +634,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   smoothness,
   pencilTextured,
   eraserSize,
+  laserDurationMs,
+  laserBlink,
   preferredEraserTool,
   canUndo,
   canRedo,
@@ -601,6 +645,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   onChangeSize,
   onChangeOpacity,
   onChangeSmoothness,
+  onChangeLaserDurationMs,
+  onChangeLaserBlink,
   onChangePencilTextured,
   onChangeEraserSize,
   onUndo,
@@ -804,11 +850,10 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
       preset: penPresets.find((p) => p.tool === 'pencil'),
     },
     {
-      id: 'slot-fountain',
-      tool: 'fountain',
-      label: 'Fountain',
-      sizeLabel: formatSlotWidth(toolWidths.fountain ?? penPresets.find((p) => p.tool === 'fountain')?.size ?? 5),
-      preset: penPresets.find((p) => p.tool === 'fountain'),
+      id: 'slot-laser',
+      tool: 'laser',
+      label: 'Laser',
+      sizeLabel: formatSlotWidth(toolWidths.laser ?? 5),
     },
     {
       id: 'slot-brush',
@@ -879,7 +924,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
   const slotAngles: Array<[number, number]> = [
     [12, 48],     // Top-right: Pen
     [334, 370],   // Top: Pencil
-    [296, 332],   // Top-left: Fountain
+    [296, 332],   // Top-left: Laser
     [258, 294],   // Left-upper: Brush
     [220, 256],   // Left-lower: Lasso/Select
     [182, 218],   // Bottom-left: Eraser
@@ -1167,8 +1212,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   onClick={() => setColorMode(btn.id)}
                   className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md text-[11px] font-sans font-semibold uppercase tracking-wide whitespace-nowrap transition-colors ${
                     active
-                      ? 'bg-[#C8B48A] text-[#141918] shadow-md'
-                      : 'text-[#E8E2D5] hover:text-[#FFFFFF] bg-[#19211F]/88 border border-[#32413B]/80'
+                      ? 'bg-th-accent text-th-accent-fg shadow-md'
+                      : 'text-th-fg hover:text-th-accent bg-th-surface/92 border border-th-border'
                   }`}
                 >
                   {btn.label}
@@ -1188,7 +1233,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                 onClick={() => void handleEyeDropper()}
                 title="Pick color from screen"
                 aria-label="Pick color from screen"
-                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 p-1.5 rounded-md bg-[#19211F]/88 border border-[#32413B]/80 text-[#E8E2D5] hover:text-[#C8B48A] transition-colors"
+                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 p-1.5 rounded-md bg-th-surface/92 border border-th-border text-th-fg hover:text-th-accent transition-colors"
               >
                 <Pipette className="w-3.5 h-3.5" />
               </motion.button>
@@ -1203,13 +1248,13 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           <div className="fixed inset-0 z-40" onMouseDown={() => setActivePopover(null)} />
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className={`absolute ${openPopoverAbove ? 'bottom-[232px]' : 'top-[232px]'} ${isOnLeftSide ? 'left-0' : 'right-0'} z-50 w-60 bg-[#FCFBF8]/95 dark:bg-[#1C2522]/95 backdrop-blur-md border border-[#DFD7C5] dark:border-[#2E3C37] rounded-2xl shadow-2xl p-3.5 space-y-3 text-xs font-sans`}
+            className={`absolute ${openPopoverAbove ? 'bottom-[232px]' : 'top-[232px]'} ${isOnLeftSide ? 'left-0' : 'right-0'} z-50 w-64 bg-th-surface/96 backdrop-blur-md border border-th-border rounded-2xl th-elevated th-card p-3.5 space-y-3 text-xs font-sans`}
           >
             {activePopover === 'width' ? (
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-[#4B5850] dark:text-[#B5BFB8]">
-                  <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
-                    {isEraserActive ? 'Eraser Size' : 'Pen Width'}
+                <div className="flex items-center justify-between text-th-muted">
+                  <span className="font-display font-semibold text-th-fg">
+                    {isEraserActive ? 'Eraser Size' : activeTool === 'laser' ? 'Laser Size' : 'Pen Width'}
                   </span>
                   {isEraserActive ? (
                     <EditablePxValue
@@ -1238,6 +1283,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   opacity={opacity}
                   activeTool={activeTool}
                   penStrokeStyle={penStrokeStyle}
+                  laserBlink={laserBlink}
                 />
                 {isEraserActive ? (
                   <input
@@ -1246,7 +1292,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     max={64}
                     value={Math.min(64, Math.max(6, eraserSize))}
                     onChange={(e) => onChangeEraserSize(Number(e.target.value))}
-                    className="w-full accent-[#7F8C6A]"
+                    className="w-full accent-th-accent"
                   />
                 ) : (
                   <input
@@ -1256,17 +1302,17 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     step={0.5}
                     value={Math.min(activeTool === 'highlighter' ? 48 : 32, Math.max(0.5, size))}
                     onChange={(e) => onChangeSize(Number(e.target.value))}
-                    className="w-full accent-[#7F8C6A]"
+                    className="w-full accent-th-accent"
                   />
                 )}
               </div>
             ) : activePopover === 'smoothness' ? (
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-[#4B5850] dark:text-[#B5BFB8]">
-                  <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
+                <div className="flex items-center justify-between text-th-muted">
+                  <span className="font-display font-semibold text-th-fg">
                     Smoothness
                   </span>
-                  <span className="font-sans tabular-nums font-semibold text-[#1E3B2F] dark:text-[#C8B48A]">
+                  <span className="font-sans tabular-nums font-semibold text-th-accent">
                     {smoothness}%
                   </span>
                 </div>
@@ -1277,10 +1323,10 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   step={1}
                   value={smoothness}
                   onChange={(e) => onChangeSmoothness(Number(e.target.value))}
-                  className="w-full accent-[#7F8C6A]"
+                  className="w-full accent-th-accent"
                 />
                 <div className="flex items-center justify-between gap-1 text-[10px]">
-                  <span className="text-[#6B7870] dark:text-[#8E9B93]">
+                  <span className="text-th-muted">
                     {smoothness === 0
                       ? 'Raw Ink'
                       : smoothness >= 100
@@ -1295,8 +1341,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         onClick={() => onChangeSmoothness(v)}
                         className={`px-1.5 py-0.5 rounded font-sans tabular-nums font-medium transition-colors ${
                           smoothness === v
-                            ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                            : 'bg-[#EFE9DC] dark:bg-[#24312C] text-[#4B5850] dark:text-[#B5BFB8] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
+                            ? 'bg-th-accent text-th-accent-fg'
+                            : 'bg-th-surface-2 text-th-fg-2 hover:bg-th-hover'
                         }`}
                       >
                         {v}%
@@ -1307,11 +1353,11 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
               </div>
             ) : activePopover === 'opacity' ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-[#4B5850] dark:text-[#B5BFB8]">
-                  <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
+                <div className="flex items-center justify-between text-th-muted">
+                  <span className="font-display font-semibold text-th-fg">
                     Opacity
                   </span>
-                  <span className="font-sans tabular-nums font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
+                  <span className="font-sans tabular-nums font-semibold text-th-fg">
                     {Math.round(opacity * 100)}%
                   </span>
                 </div>
@@ -1322,19 +1368,19 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   step={0.02}
                   value={opacity}
                   onChange={(e) => onChangeOpacity(Number(e.target.value))}
-                  className="w-full accent-[#7F8C6A]"
+                  className="w-full accent-th-accent"
                 />
               </div>
             ) : (
               <>
                 <div className="flex items-center justify-between">
-                  <span className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6] capitalize">
+                  <span className="font-display font-semibold text-th-fg capitalize">
                     {activeTool.replace('-', ' ')} Settings
                   </span>
                   <button
                     type="button"
                     onClick={() => setActivePopover(null)}
-                    className="text-[#6B7870] dark:text-[#8E9B93] hover:text-[#1A2420] dark:hover:text-[#F5F0E6]"
+                    className="text-th-muted hover:text-th-fg"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1342,14 +1388,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
 
                 {isEraserActive ? (
                   <>
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18]">
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-th-surface-2 border border-th-border">
                       <button
                         type="button"
                         onClick={() => onSelectTool('stroke-eraser')}
                         className={`py-1 rounded font-medium transition-colors ${
                           activeTool === 'stroke-eraser'
-                            ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                            : 'text-[#4B5850] dark:text-[#B5BFB8]'
+                            ? 'bg-th-accent text-th-accent-fg'
+                            : 'text-th-fg-2 hover:bg-th-hover'
                         }`}
                       >
                         Whole Stroke
@@ -1359,15 +1405,15 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         onClick={() => onSelectTool('partial-eraser')}
                         className={`py-1 rounded font-medium transition-colors ${
                           activeTool === 'partial-eraser'
-                            ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                            : 'text-[#4B5850] dark:text-[#B5BFB8]'
+                            ? 'bg-th-accent text-th-accent-fg'
+                            : 'text-th-fg-2 hover:bg-th-hover'
                         }`}
                       >
                         Partial Ink
                       </button>
                     </div>
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
+                      <div className="flex items-center justify-between text-th-muted">
                         <span>Eraser Size</span>
                         <EditablePxValue
                           value={eraserSize}
@@ -1392,89 +1438,163 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         max={64}
                         value={Math.min(64, Math.max(6, eraserSize))}
                         onChange={(e) => onChangeEraserSize(Number(e.target.value))}
-                        className="w-full accent-[#7F8C6A]"
+                        className="w-full accent-th-accent"
                       />
+                    </div>
+                  </>
+                ) : activeTool === 'laser' ? (
+                  <>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-th-muted">
+                        <span>Beam Width</span>
+                        <EditablePxValue
+                          value={size}
+                          min={1.5}
+                          max={24}
+                          decimals={1}
+                          onCommit={onChangeSize}
+                        />
+                      </div>
+                      <WidthStrokePreview
+                        isEraser={false}
+                        eraserMode={activeTool}
+                        size={size}
+                        eraserSize={eraserSize}
+                        color={color}
+                        opacity={1}
+                        activeTool="laser"
+                        laserBlink={laserBlink}
+                      />
+                      <input
+                        type="range"
+                        min={2}
+                        max={16}
+                        step={0.5}
+                        value={Math.min(16, Math.max(2, size))}
+                        onChange={(e) => onChangeSize(Number(e.target.value))}
+                        className="w-full accent-th-accent"
+                      />
+                    </div>
+
+                    <div className="space-y-2 pt-1 border-t border-th-border/70">
+                      <div className="flex items-center justify-between text-th-muted">
+                        <span>Screen Time</span>
+                        <span className="font-sans tabular-nums font-semibold text-th-fg">
+                          {(laserDurationMs / 1000).toFixed(1)}s
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={500}
+                        max={5000}
+                        step={100}
+                        value={Math.min(5000, Math.max(500, laserDurationMs))}
+                        onChange={(e) => onChangeLaserDurationMs(Number(e.target.value))}
+                        className="w-full accent-th-accent"
+                      />
+                      <div className="grid grid-cols-4 gap-1">
+                        {[800, 1500, 3000, 5000].map((ms) => {
+                          const active = Math.abs(laserDurationMs - ms) < 100;
+                          return (
+                            <button
+                              key={ms}
+                              type="button"
+                              onClick={() => onChangeLaserDurationMs(ms)}
+                              className={`py-1 rounded-md text-[10px] font-sans tabular-nums font-semibold transition-colors ${
+                                active
+                                  ? 'bg-th-accent text-th-accent-fg'
+                                  : 'bg-th-surface-2 text-th-fg-2 hover:bg-th-hover'
+                              }`}
+                            >
+                              {(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 1)}s
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-th-border/70">
+                      <span className="font-medium text-th-fg">Blinking Laser</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={laserBlink}
+                        onClick={() => onChangeLaserBlink(!laserBlink)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                          laserBlink ? 'bg-th-accent' : 'bg-th-surface-2 border border-th-border'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-th-surface shadow transition-transform ${
+                            laserBlink ? 'translate-x-4.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
                     </div>
                   </>
                 ) : (
                   <>
-                    {(activeTool === 'pen' || activeTool === 'laser') && (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-medium uppercase tracking-wider text-[#6B7870] dark:text-[#8E9B93]">
-                          Pen Type
-                        </div>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectTool('pen');
-                              onChangePenStrokeStyle('solid');
-                            }}
-                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
-                              activeTool === 'pen' && penStrokeStyle === 'solid'
-                                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                                : 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#45534B] dark:text-[#D5DCD6] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
-                            }`}
-                          >
-                            <svg viewBox="0 0 22 10" className="w-5 h-2.5 shrink-0" aria-hidden="true">
-                              <line x1="2" y1="5" x2="20" y2="5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-                            </svg>
-                            <span>Pen</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectTool('pen');
-                              onChangePenStrokeStyle('dotted');
-                            }}
-                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
-                              activeTool === 'pen' && penStrokeStyle === 'dotted'
-                                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                                : 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#45534B] dark:text-[#D5DCD6] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
-                            }`}
-                          >
-                            <svg viewBox="0 0 22 10" className="w-5 h-2.5 shrink-0" aria-hidden="true">
-                              <line x1="3" y1="5" x2="19" y2="5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="0.1 4.6" />
-                            </svg>
-                            <span>Dotted</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectTool('pen');
-                              onChangePenStrokeStyle('dashed');
-                            }}
-                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
-                              activeTool === 'pen' && penStrokeStyle === 'dashed'
-                                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                                : 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#45534B] dark:text-[#D5DCD6] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
-                            }`}
-                          >
-                            <svg viewBox="0 0 22 10" className="w-5 h-2.5 shrink-0" aria-hidden="true">
-                              <line x1="2" y1="5" x2="20" y2="5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeDasharray="5 3.8" />
-                            </svg>
-                            <span>Dashed</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectTool('laser');
-                            }}
-                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
-                              activeTool === 'laser'
-                                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                                : 'bg-[#EFE9DC] dark:bg-[#232F2B] text-[#45534B] dark:text-[#D5DCD6] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36]'
-                            }`}
-                          >
-                            <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#EF4444]" />
-                            <span>Laser</span>
-                          </button>
-                        </div>
+                    {activeTool === 'pen' && (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          title="Solid"
+                          aria-label="Solid"
+                          onClick={() => {
+                            onSelectTool('pen');
+                            onChangePenStrokeStyle('solid');
+                          }}
+                          className={`flex items-center justify-center py-2 px-2 rounded-lg transition-colors ${
+                            penStrokeStyle === 'solid'
+                              ? 'bg-th-accent text-th-accent-fg'
+                              : 'bg-th-surface-2 text-th-fg-2 hover:bg-th-hover'
+                          }`}
+                        >
+                          <svg viewBox="0 0 32 10" className="w-8 h-2.5 shrink-0" aria-hidden="true">
+                            <line x1="2" y1="5" x2="30" y2="5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          title="Dotted"
+                          aria-label="Dotted"
+                          onClick={() => {
+                            onSelectTool('pen');
+                            onChangePenStrokeStyle('dotted');
+                          }}
+                          className={`flex items-center justify-center py-2 px-2 rounded-lg transition-colors ${
+                            penStrokeStyle === 'dotted'
+                              ? 'bg-th-accent text-th-accent-fg'
+                              : 'bg-th-surface-2 text-th-fg-2 hover:bg-th-hover'
+                          }`}
+                        >
+                          <svg viewBox="0 0 32 10" className="w-8 h-2.5 shrink-0" aria-hidden="true">
+                            <line x1="3" y1="5" x2="29" y2="5" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeDasharray="0.1 6" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          title="Dashed"
+                          aria-label="Dashed"
+                          onClick={() => {
+                            onSelectTool('pen');
+                            onChangePenStrokeStyle('dashed');
+                          }}
+                          className={`flex items-center justify-center py-2 px-2 rounded-lg transition-colors ${
+                            penStrokeStyle === 'dashed'
+                              ? 'bg-th-accent text-th-accent-fg'
+                              : 'bg-th-surface-2 text-th-fg-2 hover:bg-th-hover'
+                          }`}
+                        >
+                          <svg viewBox="0 0 32 10" className="w-8 h-2.5 shrink-0" aria-hidden="true">
+                            <line x1="2" y1="5" x2="30" y2="5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="6 4.5" />
+                          </svg>
+                        </button>
                       </div>
                     )}
 
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[#6B7870] dark:text-[#8E9B93]">
+                      <div className="flex items-center justify-between text-th-muted">
                         <span>Width</span>
                         <EditablePxValue
                           value={size}
@@ -1501,14 +1621,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         step={0.5}
                         value={Math.min(activeTool === 'highlighter' ? 48 : 32, Math.max(0.5, size))}
                         onChange={(e) => onChangeSize(Number(e.target.value))}
-                        className="w-full accent-[#7F8C6A]"
+                        className="w-full accent-th-accent"
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex justify-between text-[#6B7870] dark:text-[#8E9B93]">
+                      <div className="flex justify-between text-th-muted">
                         <span>Opacity</span>
-                        <span className="font-sans tabular-nums font-medium">{Math.round(opacity * 100)}%</span>
+                        <span className="font-sans tabular-nums font-medium text-th-fg">{Math.round(opacity * 100)}%</span>
                       </div>
                       <input
                         type="range"
@@ -1517,14 +1637,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         step={0.02}
                         value={opacity}
                         onChange={(e) => onChangeOpacity(Number(e.target.value))}
-                        className="w-full accent-[#7F8C6A]"
+                        className="w-full accent-th-accent"
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex justify-between text-[#6B7870] dark:text-[#8E9B93]">
+                      <div className="flex justify-between text-th-muted">
                         <span>Smoothness</span>
-                        <span className="font-sans tabular-nums font-medium">{smoothness}%</span>
+                        <span className="font-sans tabular-nums font-medium text-th-fg">{smoothness}%</span>
                       </div>
                       <input
                         type="range"
@@ -1533,18 +1653,18 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                         step={1}
                         value={smoothness}
                         onChange={(e) => onChangeSmoothness(Number(e.target.value))}
-                        className="w-full accent-[#7F8C6A]"
+                        className="w-full accent-th-accent"
                       />
                     </div>
 
                     {activeTool === 'pencil' && (
-                      <label className="flex items-center justify-between text-[#1A2420] dark:text-[#F5F0E6] cursor-pointer">
+                      <label className="flex items-center justify-between text-th-fg cursor-pointer">
                         <span>Graphite Grain</span>
                         <input
                           type="checkbox"
                           checked={pencilTextured}
                           onChange={(e) => onChangePencilTextured(e.target.checked)}
-                          className="accent-[#7F8C6A]"
+                          className="accent-th-accent"
                         />
                       </label>
                     )}
@@ -1571,16 +1691,16 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
         style={{ width: W, height: W }}
         title="Press and hold to move toolbar"
       >
-        <svg viewBox={`0 0 ${W} ${W}`} className="w-full h-full drop-shadow-[0_12px_30px_rgba(0,0,0,0.5)]">
-          {/* Outer matte forest-charcoal disc backing */}
+        <svg viewBox={`0 0 ${W} ${W}`} className="w-full h-full drop-shadow-[0_12px_30px_rgba(0,0,0,0.42)]">
+          {/* Outer themed wheel backing */}
           <circle
             cx={cx}
             cy={cy}
             r={rOut + 2}
-            className={`fill-[#EFE9DC]/95 dark:fill-[#1A221F]/95 transition-colors ${
-              isDraggingWheel ? 'stroke-[#C8B48A]' : 'stroke-[#CFC6B3] dark:stroke-[#2E3B36]'
+            className={`fill-th-wheel-bg transition-colors ${
+              isDraggingWheel ? 'stroke-th-accent' : 'stroke-th-wheel-stroke'
             }`}
-            strokeWidth={isDraggingWheel ? 2 : 1}
+            strokeWidth={isDraggingWheel ? 2 : 1.25}
           />
 
           {/* 8 Radial Tool Wedges */}
@@ -1590,9 +1710,9 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
             const iconRadius = slot.sizeLabel ? rIn + 17.5 : (rIn + rOut) / 2;
             const iconPt = polarToCartesian(cx, cy, iconRadius, midA);
             const isPenSlot = slot.id === 'slot-pen';
+            const isLaserSlot = slot.id === 'slot-laser';
             const isActive =
               activeTool === slot.tool ||
-              (isPenSlot && activeTool === 'laser') ||
               (slot.id === 'slot-eraser' && isEraserActive) ||
               (slot.tool === 'lasso' && activeTool === 'select');
 
@@ -1601,9 +1721,10 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                 key={slot.id}
                 className="cursor-pointer group"
                 onClick={() => {
-                  if (isPenSlot) {
+                  if (isPenSlot || isLaserSlot) {
+                    const targetTool = isPenSlot ? 'pen' : 'laser';
                     if (!isActive) {
-                      onSelectTool('pen');
+                      onSelectTool(targetTool);
                       setActivePopover('all');
                     } else {
                       setActivePopover((v) => (v === 'all' ? null : 'all'));
@@ -1621,11 +1742,11 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   d={wedgePath(cx, cy, rIn, rOut, sA, eA)}
                   className={
                     isActive
-                      ? 'fill-[#DFC99D] dark:fill-[#DFC99D] transition-colors'
-                      : 'fill-[#FCFBF8]/95 dark:fill-[#222C28] hover:fill-[#E8E0CF] dark:hover:fill-[#2B3833] transition-colors'
+                      ? 'fill-th-wheel-active transition-colors'
+                      : 'fill-th-wheel-wedge hover:fill-th-hover transition-colors'
                   }
-                  stroke="rgba(14,20,18,0.42)"
-                  strokeWidth={0.85}
+                  stroke="var(--th-wheel-stroke)"
+                  strokeWidth={0.9}
                 />
                 {slot.sizeLabel && (
                   <text
@@ -1637,8 +1758,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     fontWeight="600"
                     className={
                       isActive
-                        ? 'fill-[#141918] font-sans tabular-nums pointer-events-none'
-                        : 'fill-[#6B7870] dark:fill-[#8E9B93] font-sans tabular-nums pointer-events-none'
+                        ? 'fill-th-wheel-active-fg font-sans tabular-nums pointer-events-none'
+                        : 'fill-th-muted font-sans tabular-nums pointer-events-none'
                     }
                   >
                     {isActive ? formatSlotWidth(displaySize) : slot.sizeLabel}
@@ -1656,22 +1777,20 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                       const Icon =
                         slot.id === 'slot-eraser'
                           ? Eraser
-                          : isPenSlot && activeTool === 'laser'
-                            ? Sparkles
-                            : toolIconFor(slot.tool);
+                          : toolIconFor(slot.tool);
                       return (
                         <Icon
                           className={`w-4 h-4 ${
                             isActive
-                              ? 'text-[#141918]'
-                              : 'text-[#4B5850] dark:text-[#D5DBD6]'
+                              ? 'text-th-wheel-active-fg'
+                              : 'text-th-fg-2'
                           }`}
                         />
                       );
                     })()}
                     {isPenSlot && activeTool === 'pen' && penStrokeStyle !== 'solid' && (
                       <span
-                        className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-3.5 border-b-[1.5px] border-[#141918]"
+                        className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-3.5 border-b-[1.5px] border-th-wheel-active-fg"
                         style={{
                           borderBottomStyle: penStrokeStyle === 'dotted' ? 'dotted' : 'dashed',
                         }}
@@ -1681,13 +1800,11 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                 </foreignObject>
                 <title>
                   {isPenSlot
-                    ? activeTool === 'laser'
-                      ? 'Laser Pen'
-                      : penStrokeStyle === 'dotted'
-                        ? 'Dotted Pen'
-                        : penStrokeStyle === 'dashed'
-                          ? 'Dashed Pen'
-                          : 'Pen (Solid / Dotted / Dashed / Laser)'
+                    ? penStrokeStyle === 'dotted'
+                      ? 'Dotted Pen'
+                      : penStrokeStyle === 'dashed'
+                        ? 'Dashed Pen'
+                        : 'Pen (Solid / Dotted / Dashed)'
                     : slot.label}
                 </title>
               </g>
@@ -1701,16 +1818,16 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           >
             <path
               d={wedgePath(cx, cy, rIn, rOut, undoArc[0], undoArc[1])}
-              className="fill-[#E8E0CF]/85 dark:fill-[#1E2724] hover:fill-[#DDD3BF] dark:hover:fill-[#2A3732] transition-colors"
-              stroke="rgba(14,20,18,0.42)"
-              strokeWidth={0.85}
+              className="fill-th-surface-2 hover:fill-th-hover transition-colors"
+              stroke="var(--th-wheel-stroke)"
+              strokeWidth={0.9}
             />
             {(() => {
               const p = polarToCartesian(cx, cy, (rIn + rOut) / 2, (undoArc[0] + undoArc[1]) / 2);
               return (
                 <foreignObject x={p.x - 8.5} y={p.y - 8.5} width={17} height={17} className="pointer-events-none">
                   <div className="w-full h-full flex items-center justify-center">
-                    <Undo2 className="w-4 h-4 text-[#4B5850] dark:text-[#D5DBD6]" />
+                    <Undo2 className="w-4 h-4 text-th-fg-2" />
                   </div>
                 </foreignObject>
               );
@@ -1725,16 +1842,16 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           >
             <path
               d={wedgePath(cx, cy, rIn, rOut, redoArc[0], redoArc[1])}
-              className="fill-[#E8E0CF]/85 dark:fill-[#1E2724] hover:fill-[#DDD3BF] dark:hover:fill-[#2A3732] transition-colors"
-              stroke="rgba(14,20,18,0.42)"
-              strokeWidth={0.85}
+              className="fill-th-surface-2 hover:fill-th-hover transition-colors"
+              stroke="var(--th-wheel-stroke)"
+              strokeWidth={0.9}
             />
             {(() => {
               const p = polarToCartesian(cx, cy, (rIn + rOut) / 2, (redoArc[0] + redoArc[1]) / 2);
               return (
                 <foreignObject x={p.x - 8.5} y={p.y - 8.5} width={17} height={17} className="pointer-events-none">
                   <div className="w-full h-full flex items-center justify-center">
-                    <Redo2 className="w-4 h-4 text-[#4B5850] dark:text-[#D5DBD6]" />
+                    <Redo2 className="w-4 h-4 text-th-fg-2" />
                   </div>
                 </foreignObject>
               );
@@ -1747,8 +1864,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
             cx={cx}
             cy={cy}
             r={rIn - 1}
-            className="fill-[#E5DEC9] dark:fill-[#28332F] stroke-[#CFC6B3] dark:stroke-[#384741]"
-            strokeWidth={1}
+            className="fill-th-wheel-hub stroke-th-wheel-stroke"
+            strokeWidth={1.1}
           />
         </svg>
 
@@ -1762,8 +1879,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           title="Adjust pen width"
           className={`absolute top-[60px] left-1/2 -translate-x-1/2 px-2 py-0.5 rounded text-[11px] font-sans tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'width'
-              ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
-              : 'text-[#1A2420] dark:text-[#F5F0E6] hover:bg-black/10 dark:hover:bg-white/10'
+              ? 'bg-th-accent/18 text-th-accent'
+              : 'text-th-fg hover:bg-th-hover/60'
           }`}
         >
           {displaySize.toFixed(1)}
@@ -1778,7 +1895,7 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           }}
           title="Open color palette (COPIC, HSL, RGB)"
           className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full border-2 transition-transform hover:scale-110 shadow-md ${
-            colorFanOpen ? 'border-[#C8B48A] scale-110' : 'border-[#FCFBF8]/90 dark:border-[#DFD7C5]/75'
+            colorFanOpen ? 'border-th-accent scale-110' : 'border-th-border-strong'
           }`}
           style={{ backgroundColor: color }}
         />
@@ -1793,8 +1910,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           title="Adjust smoothness (0% raw — 100% straight line)"
           className={`absolute top-[134px] left-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-sans tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'smoothness'
-              ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
-              : 'text-[#4B5850] dark:text-[#D5DBD6] hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] hover:bg-black/10 dark:hover:bg-white/10'
+              ? 'bg-th-accent/18 text-th-accent'
+              : 'text-th-fg-2 hover:text-th-accent hover:bg-th-hover/60'
           }`}
         >
           {smoothness}%
@@ -1810,8 +1927,8 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
           title="Adjust opacity"
           className={`absolute top-[134px] right-[64px] w-[42px] py-0.5 rounded text-center text-[10px] font-sans tabular-nums font-semibold leading-none transition-colors whitespace-nowrap ${
             activePopover === 'opacity'
-              ? 'bg-[#1E3B2F]/15 dark:bg-[#C8B48A]/20 text-[#1E3B2F] dark:text-[#C8B48A]'
-              : 'text-[#4B5850] dark:text-[#D5DBD6] hover:text-[#1E3B2F] dark:hover:text-[#C8B48A] hover:bg-black/10 dark:hover:bg-white/10'
+              ? 'bg-th-accent/18 text-th-accent'
+              : 'text-th-fg-2 hover:text-th-accent hover:bg-th-hover/60'
           }`}
         >
           {Math.round(opacity * 100)}%

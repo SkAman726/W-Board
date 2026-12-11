@@ -40,15 +40,15 @@ const ModalShell: React.FC<{
   >
     <div
       onMouseDown={(e) => e.stopPropagation()}
-      className={`w-full ${widthClass} bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2E3C37] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[86vh]`}
+      className={`w-full ${widthClass} bg-th-surface text-th-fg border border-th-border rounded-2xl shadow-2xl th-card overflow-hidden flex flex-col max-h-[86vh]`}
     >
-      <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E5DEC9] dark:border-[#283530]">
-        <h2 className="font-display text-sm font-semibold text-[#1A2420] dark:text-[#F5F0E6]">{title}</h2>
+      <div className="flex items-center justify-between px-5 py-3.5 bg-th-header text-th-header-fg border-b border-th-header-border">
+        <h2 className="font-display text-sm font-semibold">{title}</h2>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close modal"
-          className="p-1.5 rounded-lg text-[#6B7870] dark:text-[#8E9B93] hover:text-[#1A2420] dark:hover:text-[#F5F0E6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] transition-colors"
+          className="p-1.5 rounded-lg text-th-header-muted hover:text-th-header-fg hover:bg-th-header-hover transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -64,14 +64,14 @@ export const PageSettingsModal: React.FC<{
   onUpdate: (patch: Partial<PageMeta>) => void;
   onClose: () => void;
 }> = ({ page, onUpdate, onClose }) => {
-  const PAPER_COLORS = ['#141918', '#1A221F', '#1E3B2F', '#242F2B', '#F5F0E6', '#FFFFFF', '#ECE5D5', '#E8ECE6'];
+  const PAPER_COLORS = ['#141918', '#1A221F', '#2D3250', '#1E3B2F', '#F5F0E6', '#F4F0E2', '#FAF6E6', '#FFFFFF'];
 
   return (
     <ModalShell title="Page Setup" onClose={onClose} widthClass="max-w-md">
       <div className="space-y-4 text-xs">
         <div className="space-y-1.5">
-          <label className="font-semibold text-[#1A2420] dark:text-[#F5F0E6]">Canvas Mode</label>
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18]">
+          <label className="font-semibold text-th-fg">Canvas Mode</label>
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-th-surface-2 border border-th-border">
             {(['infinite', 'fixed'] as PageMode[]).map((m) => (
               <button
                 key={m}
@@ -79,8 +79,8 @@ export const PageSettingsModal: React.FC<{
                 onClick={() => onUpdate({ pageMode: m })}
                 className={`py-1.5 rounded-md capitalize transition-colors ${
                   page.pageMode === m
-                    ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                    : 'text-[#4B5850] dark:text-[#B5BFB8] hover:bg-[#E4DCCB] dark:hover:bg-[#24302C]'
+                    ? 'bg-th-accent text-th-accent-fg'
+                    : 'text-th-fg-2 hover:bg-th-hover'
                 }`}
               >
                 {m === 'infinite' ? 'Infinite Canvas' : 'Fixed Page'}
@@ -92,11 +92,11 @@ export const PageSettingsModal: React.FC<{
         {page.pageMode === 'fixed' && (
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="font-semibold text-[#1A2420] dark:text-[#F5F0E6]">Page Size</label>
+              <label className="font-semibold text-th-fg">Page Size</label>
               <select
                 value={page.pageSize}
                 onChange={(e) => onUpdate({ pageSize: e.target.value as PageSize })}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
+                className="w-full px-2.5 py-1.5 rounded-lg bg-th-surface-2 border border-th-border text-th-fg outline-none"
               >
                 <option value="A4">A4 (794 × 1123)</option>
                 <option value="A3">A3 (1123 × 1587)</option>
@@ -105,11 +105,11 @@ export const PageSettingsModal: React.FC<{
               </select>
             </div>
             <div className="space-y-1">
-              <label className="font-semibold text-[#1A2420] dark:text-[#F5F0E6]">Orientation</label>
+              <label className="font-semibold text-th-fg">Orientation</label>
               <select
                 value={page.orientation}
                 onChange={(e) => onUpdate({ orientation: e.target.value as PageOrientation })}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
+                className="w-full px-2.5 py-1.5 rounded-lg bg-th-surface-2 border border-th-border text-th-fg outline-none"
               >
                 <option value="portrait">Portrait</option>
                 <option value="landscape">Landscape</option>
@@ -118,25 +118,25 @@ export const PageSettingsModal: React.FC<{
             {page.pageSize === 'custom' && (
               <>
                 <div className="space-y-1">
-                  <label className="text-[#6B7870] dark:text-[#8E9B93]">Width (px)</label>
+                  <label className="text-th-muted">Width (px)</label>
                   <input
                     type="number"
                     min={300}
                     max={4000}
                     value={page.customWidth || 900}
                     onChange={(e) => onUpdate({ customWidth: Number(e.target.value) || 900 })}
-                    className="w-full px-2 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] font-sans tabular-nums outline-none"
+                    className="w-full px-2 py-1.5 rounded-lg bg-th-surface-2 border border-th-border text-th-fg font-sans tabular-nums outline-none"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[#6B7870] dark:text-[#8E9B93]">Height (px)</label>
+                  <label className="text-th-muted">Height (px)</label>
                   <input
                     type="number"
                     min={300}
                     max={4000}
                     value={page.customHeight || 1200}
                     onChange={(e) => onUpdate({ customHeight: Number(e.target.value) || 1200 })}
-                    className="w-full px-2 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] font-sans tabular-nums outline-none"
+                    className="w-full px-2 py-1.5 rounded-lg bg-th-surface-2 border border-th-border text-th-fg font-sans tabular-nums outline-none"
                   />
                 </div>
               </>
@@ -145,7 +145,7 @@ export const PageSettingsModal: React.FC<{
         )}
 
         <div className="space-y-1.5">
-          <label className="font-semibold text-[#1A2420] dark:text-[#F5F0E6]">Paper Pattern</label>
+          <label className="font-semibold text-th-fg">Paper Pattern</label>
           <div className="grid grid-cols-4 gap-1.5">
             {(['dot', 'grid', 'ruled', 'blank'] as PaperStyle[]).map((style) => (
               <button
@@ -154,8 +154,8 @@ export const PageSettingsModal: React.FC<{
                 onClick={() => onUpdate({ paperStyle: style })}
                 className={`py-2 rounded-lg border capitalize transition-colors ${
                   page.paperStyle === style
-                    ? 'border-[#1E3B2F] dark:border-[#C8B48A] bg-[#1E3B2F]/10 dark:bg-[#C8B48A]/15 text-[#1E3B2F] dark:text-[#F5F0E6]'
-                    : 'border-[#DFD7C5] dark:border-[#2E3C37] text-[#4B5850] dark:text-[#B5BFB8] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'
+                    ? 'border-th-accent bg-th-active text-th-fg font-semibold'
+                    : 'border-th-border text-th-fg-2 hover:bg-th-hover'
                 }`}
               >
                 {style}
@@ -165,11 +165,11 @@ export const PageSettingsModal: React.FC<{
         </div>
 
         <div className="space-y-1.5">
-          <label className="font-semibold text-[#1A2420] dark:text-[#F5F0E6]">Template</label>
+          <label className="font-semibold text-th-fg">Template</label>
           <select
             value={page.templateId || 'none'}
             onChange={(e) => onUpdate({ templateId: e.target.value as PageTemplateId })}
-            className="w-full px-2.5 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] text-[#1A2420] dark:text-[#F5F0E6] outline-none"
+            className="w-full px-2.5 py-1.5 rounded-lg bg-th-surface-2 border border-th-border text-th-fg outline-none"
           >
             <option value="none">None</option>
             <option value="cornell">Cornell Notes</option>
@@ -180,16 +180,16 @@ export const PageSettingsModal: React.FC<{
         </div>
 
         <div className="space-y-1.5">
-          <label className="font-semibold text-[#1A2420] dark:text-[#F5F0E6]">Background</label>
+          <label className="font-semibold text-th-fg">Background</label>
           <div className="flex items-center gap-2 flex-wrap">
             {PAPER_COLORS.map((hex) => (
               <button
                 key={hex}
                 type="button"
                 onClick={() => onUpdate({ backgroundColor: hex })}
-                className={`w-7 h-7 rounded-lg border border-[#CFC6B3] dark:border-[#3A4A44] ${
+                className={`w-7 h-7 rounded-lg border border-th-border-strong ${
                   page.backgroundColor.toUpperCase() === hex.toUpperCase()
-                    ? 'ring-2 ring-[#C8B48A] ring-offset-2 ring-offset-[#FCFBF8] dark:ring-offset-[#1C2522]'
+                    ? 'ring-2 ring-th-accent ring-offset-2 ring-offset-th-surface'
                     : ''
                 }`}
                 style={{ backgroundColor: hex }}
@@ -255,24 +255,24 @@ export const GlobalSearchModal: React.FC<{
   return (
     <ModalShell title="Search" onClose={onClose} widthClass="max-w-xl">
       <div className="space-y-3">
-        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#EFE9DC] dark:bg-[#141A18] border border-[#DFD7C5] dark:border-[#2E3C37] focus-within:border-[#7F8C6A]">
-          <Search className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93] shrink-0" />
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-th-surface-2 border border-th-border focus-within:border-th-accent">
+          <Search className="w-4 h-4 text-th-muted shrink-0" />
           <input
             autoFocus
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
             placeholder="Search notebooks, pages, or text..."
-            className="flex-1 bg-transparent text-sm text-[#1A2420] dark:text-[#F5F0E6] placeholder:text-[#6B7870] dark:placeholder:text-[#8E9B93] outline-none"
+            className="flex-1 bg-transparent text-sm text-th-fg placeholder:text-th-muted outline-none"
           />
         </div>
 
         <div className="space-y-1 max-h-80 overflow-y-auto">
           {!q ? (
-            <p className="text-xs text-[#6B7870] dark:text-[#8E9B93] py-6 text-center">
+            <p className="text-xs text-th-muted py-6 text-center">
               {notebooks.length} notebook{notebooks.length === 1 ? '' : 's'} · {pages.length} page{pages.length === 1 ? '' : 's'}
             </p>
           ) : matches.length === 0 ? (
-            <p className="text-xs text-[#6B7870] dark:text-[#8E9B93] py-6 text-center">
+            <p className="text-xs text-th-muted py-6 text-center">
               No results for &ldquo;{queryText}&rdquo;
             </p>
           ) : (
@@ -284,15 +284,15 @@ export const GlobalSearchModal: React.FC<{
                   onJumpToPage(m.notebookId, m.sectionId, m.pageId);
                   onClose();
                 }}
-                className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] transition-colors space-y-0.5"
+                className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-th-hover transition-colors space-y-0.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-[#1A2420] dark:text-[#F5F0E6] truncate">
+                  <span className="text-sm font-semibold text-th-fg truncate">
                     {m.title}
                   </span>
-                  <span className="text-[11px] text-[#6B7870] dark:text-[#8E9B93] shrink-0">{m.matchType}</span>
+                  <span className="text-[11px] text-th-muted shrink-0">{m.matchType}</span>
                 </div>
-                <div className="text-xs text-[#6B7870] dark:text-[#8E9B93] truncate">
+                <div className="text-xs text-th-muted truncate">
                   {m.breadcrumb} · {m.snippet}
                 </div>
               </button>
@@ -329,63 +329,63 @@ export const ExportImportModal: React.FC<{
   <ModalShell title="Export & Import" onClose={onClose} widthClass="max-w-md">
     <div className="space-y-5 text-xs">
       <div className="space-y-2">
-        <h3 className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">Export</h3>
+        <h3 className="font-display font-semibold text-th-fg">Export</h3>
         <div className="grid grid-cols-1 gap-2">
           <button
             type="button"
             disabled={!!busyAction}
             onClick={onExportPagePNG}
-            className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36] text-[#1A2420] dark:text-[#F5F0E6] transition-colors"
+            className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border/60 transition-colors"
           >
             <span className="flex items-center gap-2">
-              <ImageIcon className="w-4 h-4 text-[#7F8C6A]" /> Active Page (PNG)
+              <ImageIcon className="w-4 h-4 text-th-accent" /> Active Page (PNG)
             </span>
-            {busyAction === 'png' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93]" />}
+            {busyAction === 'png' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-th-muted" />}
           </button>
           <button
             type="button"
             disabled={!!busyAction}
             onClick={onExportPagePDF}
-            className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36] text-[#1A2420] dark:text-[#F5F0E6] transition-colors"
+            className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border/60 transition-colors"
           >
             <span className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-[#C8B48A]" /> Active Page (PDF)
+              <FileText className="w-4 h-4 text-th-accent-2" /> Active Page (PDF)
             </span>
-            {busyAction === 'pdf-page' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93]" />}
+            {busyAction === 'pdf-page' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-th-muted" />}
           </button>
           <button
             type="button"
             disabled={!!busyAction}
             onClick={onExportNotebookPDF}
-            className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36] text-[#1A2420] dark:text-[#F5F0E6] transition-colors"
+            className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border/60 transition-colors"
           >
             <span className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-[#C8B48A]" /> Full Notebook (PDF)
+              <FileText className="w-4 h-4 text-th-accent-2" /> Full Notebook (PDF)
             </span>
-            {busyAction === 'pdf-nb' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93]" />}
+            {busyAction === 'pdf-nb' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-th-muted" />}
           </button>
           <button
             type="button"
             disabled={!!busyAction}
             onClick={onExportBackup}
-            className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36] text-[#1A2420] dark:text-[#F5F0E6] transition-colors"
+            className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border/60 transition-colors"
           >
             <span className="flex items-center gap-2">
-              <HardDrive className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93]" /> Notebook Backup (.wboard.json)
+              <HardDrive className="w-4 h-4 text-th-muted" /> Notebook Backup (.wboard.json)
             </span>
-            <Download className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93]" />
+            <Download className="w-4 h-4 text-th-muted" />
           </button>
         </div>
       </div>
 
-      <div className="space-y-2 pt-4 border-t border-[#E5DEC9] dark:border-[#283530]">
-        <h3 className="font-display font-semibold text-[#1A2420] dark:text-[#F5F0E6]">Import</h3>
+      <div className="space-y-2 pt-4 border-t border-th-border">
+        <h3 className="font-display font-semibold text-th-fg">Import</h3>
         <div className="grid grid-cols-1 gap-2">
-          <label className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36] text-[#1A2420] dark:text-[#F5F0E6] font-medium cursor-pointer transition-colors">
+          <label className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border/60 font-medium cursor-pointer transition-colors">
             <span className="flex items-center gap-2">
-              <FileUp className="w-4 h-4 text-[#C8B48A]" /> Import PDF Background
+              <FileUp className="w-4 h-4 text-th-accent-2" /> Import PDF Background
             </span>
-            {busyAction === 'pdf-import' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93]" />}
+            {busyAction === 'pdf-import' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4 text-th-muted" />}
             <input
               type="file"
               accept="application/pdf"
@@ -396,11 +396,11 @@ export const ExportImportModal: React.FC<{
               }}
             />
           </label>
-          <label className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36] text-[#1A2420] dark:text-[#F5F0E6] font-medium cursor-pointer transition-colors">
+          <label className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border/60 font-medium cursor-pointer transition-colors">
             <span className="flex items-center gap-2">
-              <ImageIcon className="w-4 h-4 text-[#7F8C6A]" /> Insert Image
+              <ImageIcon className="w-4 h-4 text-th-accent" /> Insert Image
             </span>
-            <Upload className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93]" />
+            <Upload className="w-4 h-4 text-th-muted" />
             <input
               type="file"
               accept="image/*"
@@ -414,11 +414,11 @@ export const ExportImportModal: React.FC<{
               }}
             />
           </label>
-          <label className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36] text-[#1A2420] dark:text-[#F5F0E6] font-medium cursor-pointer transition-colors">
+          <label className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border/60 font-medium cursor-pointer transition-colors">
             <span className="flex items-center gap-2">
-              <Upload className="w-4 h-4 text-[#C8B48A]" /> Restore Backup (.wboard.json)
+              <Upload className="w-4 h-4 text-th-accent-2" /> Restore Backup (.wboard.json)
             </span>
-            <Upload className="w-4 h-4 text-[#6B7870] dark:text-[#8E9B93]" />
+            <Upload className="w-4 h-4 text-th-muted" />
             <input
               type="file"
               accept=".json,application/json"
@@ -459,30 +459,30 @@ export const ShortcutsModal: React.FC<{
   return (
     <ModalShell title="Shortcuts" onClose={onClose} widthClass="max-w-lg">
       <div className="space-y-3 text-xs" onKeyDown={handleKeyCapture}>
-        <div className="flex items-center justify-between gap-2 text-[#6B7870] dark:text-[#8E9B93]">
+        <div className="flex items-center justify-between gap-2 text-th-muted">
           <p>Click a binding to assign a key or tablet button.</p>
           <button
             type="button"
             onClick={() => onChangeShortcuts(DEFAULT_SHORTCUTS)}
-            className="text-[#1E3B2F] dark:text-[#C8B48A] hover:underline whitespace-nowrap shrink-0"
+            className="text-th-accent hover:underline whitespace-nowrap shrink-0"
           >
             Reset
           </button>
         </div>
 
-        <div className="divide-y divide-[#E5DEC9] dark:divide-[#283530] max-h-96 overflow-y-auto">
+        <div className="divide-y divide-th-border max-h-96 overflow-y-auto">
           {(Object.keys(SHORTCUT_LABELS) as ShortcutAction[]).map((action) => {
             const isRecording = recordingAction === action;
             return (
               <div key={action} className="flex items-center justify-between py-2 gap-3">
-                <span className="text-[#1A2420] dark:text-[#F5F0E6]">{SHORTCUT_LABELS[action]}</span>
+                <span className="text-th-fg">{SHORTCUT_LABELS[action]}</span>
                 <button
                   type="button"
                   onClick={() => setRecordingAction(isRecording ? null : action)}
                   className={`px-2.5 py-1 rounded-md font-sans font-medium text-[11px] tabular-nums border transition-colors ${
                     isRecording
-                      ? 'border-[#C8B48A] bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                      : 'border-[#DFD7C5] dark:border-[#2E3C37] bg-[#EFE9DC] dark:bg-[#141A18] text-[#1A2420] dark:text-[#F5F0E6] hover:border-[#7F8C6A] dark:hover:border-[#C8B48A]'
+                      ? 'border-th-accent bg-th-accent text-th-accent-fg'
+                      : 'border-th-border bg-th-surface-2 text-th-fg hover:border-th-accent'
                   }`}
                 >
                   {isRecording ? 'Press key...' : shortcuts[action]}
@@ -491,7 +491,7 @@ export const ShortcutsModal: React.FC<{
             );
           })}
         </div>
-        <div className="pt-2 border-t border-[#E5DEC9] dark:border-[#283530] flex items-center gap-2 text-[11px] text-[#6B7870] dark:text-[#8E9B93]">
+        <div className="pt-2 border-t border-th-border flex items-center gap-2 text-[11px] text-th-muted">
           <Keyboard className="w-3.5 h-3.5 shrink-0" />
           <span>Space + Drag to pan · Ctrl + Scroll to zoom</span>
         </div>
@@ -510,19 +510,19 @@ export const ConfirmModal: React.FC<{
 }> = ({ title, message, confirmLabel = 'Delete', onConfirm, onCancel }) => (
   <ModalShell title={title} onClose={onCancel} widthClass="max-w-sm">
     <div className="space-y-4 text-xs">
-      <p className="text-[#4B5850] dark:text-[#B5BFB8] leading-relaxed">{message}</p>
+      <p className="text-th-fg-2 leading-relaxed">{message}</p>
       <div className="flex justify-end gap-2">
         <button
           type="button"
           onClick={onCancel}
-          className="px-3 py-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#24312C] hover:bg-[#E4DCCB] dark:hover:bg-[#2C3B36] text-[#1A2420] dark:text-[#F5F0E6] transition-colors"
+          className="px-3 py-1.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border/60 transition-colors"
         >
           Cancel
         </button>
         <button
           type="button"
           onClick={onConfirm}
-          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white flex items-center gap-1.5 transition-colors"
+          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white flex items-center gap-1.5 transition-colors th-btn-pop"
         >
           <Trash2 className="w-3.5 h-3.5" /> {confirmLabel}
         </button>

@@ -422,7 +422,8 @@ async function startServer() {
   const server = http.createServer(app);
   const host = process.env.BIND_HOST || '0.0.0.0';
   server.listen(PORT, host, () => {
-    console.log(`NoteFlow local server listening on http://${host}:${PORT}`);
+    const displayHost = host === '0.0.0.0' ? 'localhost' : host;
+    console.log(`W Board local server listening on http://${displayHost}:${PORT}`);
   });
 
   const shutdown = () => {

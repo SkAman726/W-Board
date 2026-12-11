@@ -2,6 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence } from 'motion/react';
 import { createStarterData, DEFAULT_DRAWING_SETTINGS, DEFAULT_PREFERENCES } from './lib/defaults';
 import {
+  ALL_DEFAULT_CANVAS_BGS,
+  getThemeDefinition,
+  isDarkTheme,
+  normalizeThemeMode,
+} from './lib/themes';
+import {
   bootstrapLocalStorage,
   createLocalBackupOnDisk,
   deletePageContentLocal,
@@ -27,6 +33,7 @@ import {
   getMaxZIndex,
   getPageContentBounds,
   getSelectionBounds,
+  getSelectionFrame,
   rotateSelectedObjects,
 } from './engine/spatialIndex';
 import { MinimalTopBar } from './components/MinimalTopBar';
@@ -76,6 +83,7 @@ import type {
   ShapeType,
   StrokeObject,
   TextBoxObject,
+  ThemeMode,
   ViewportTransform,
   Workspace,
 } from './types';
@@ -96,7 +104,9 @@ function mergePreferences(parsed?: Partial<AppPreferences> | null): AppPreferenc
   return {
     ...DEFAULT_PREFERENCES,
     ...parsed,
+    theme: normalizeThemeMode(parsed.theme),
     laserDurationMs,
+    laserBlink: Boolean(parsed.laserBlink),
     // Palm rejection & auto shape recognition are permanently enabled
     palmRejection: true,
     autoShapeRecognition: true,
@@ -155,6 +165,7 @@ export default function App() {
       pen: defaultPenSize,
       pencil: penPresets.find((p) => p.tool === 'pencil')?.size ?? 4,
       fountain: penPresets.find((p) => p.tool === 'fountain')?.size ?? 5,
+      laser: 5,
       brush: penPresets.find((p) => p.tool === 'brush')?.size ?? 10,
       highlighter: penPresets.find((p) => p.tool === 'highlighter')?.size ?? 22,
       shape: defaultPenSize,
@@ -270,7 +281,8 @@ export default function App() {
       persistSettingsLocal(prefs);
     }
     const root = document.documentElement;
-    if (prefs.theme === 'dark') {
+    root.dataset.theme = prefs.theme;
+    if (isDarkTheme(prefs.theme)) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
@@ -837,7 +849,7 @@ export default function App() {
           if (o > 0.6) nonHighlighterOpacityRef.current = o;
           return o > 0.6 ? 0.36 : o;
         });
-      } else if (tool === 'pen' || tool === 'fountain' || tool === 'pencil' || tool === 'brush' || tool === 'shape') {
+      } else if (tool === 'pen' || tool === 'laser' || tool === 'fountain' || tool === 'pencil' || tool === 'brush' || tool === 'shape') {
         setOpacity((o) => (o <= 0.6 ? nonHighlighterOpacityRef.current : o));
       }
     }
@@ -1316,7 +1328,7 @@ export default function App() {
       pageSize: 'A4',
       orientation: 'portrait',
       paperStyle: 'blank',
-      backgroundColor: prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6',
+      backgroundColor: getThemeDefinition(prefs.theme).defaultCanvasBg,
       templateId: 'none',
       createdAt: now,
       updatedAt: now,
@@ -1402,7 +1414,7 @@ export default function App() {
       pageSize: 'A4',
       orientation: 'portrait',
       paperStyle: 'blank',
-      backgroundColor: prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6',
+      backgroundColor: getThemeDefinition(prefs.theme).defaultCanvasBg,
       templateId: 'none',
       lastViewport: { x: 0, y: 0, scale: 1 },
       lastOpenedAt: now,
@@ -1608,7 +1620,7 @@ export default function App() {
       pageSize: 'A4',
       orientation: 'portrait',
       paperStyle: 'blank',
-      backgroundColor: activePage?.backgroundColor || (prefs.theme === 'dark' ? '#1A221F' : '#F5F0E6'),
+      backgroundColor: activePage?.backgroundColor || getThemeDefinition(prefs.theme).defaultCanvasBg,
       templateId: 'none',
       createdAt: now,
       updatedAt: now,
@@ -1778,9 +1790,9 @@ export default function App() {
     }
   }, [activePage?.id, activePage?.backgroundColor]);
 
-  const handleToggleTheme = () => {
-    const nextTheme = prefs.theme === 'dark' ? 'light' : 'dark';
+  const handleSelectTheme = (nextTheme: ThemeMode) => {
     setPrefs((prev) => ({ ...prev, theme: nextTheme }));
+    const nextDef = getThemeDefinition(nextTheme);
     const activeColorKey =
       activeToolRef.current in toolColorsRef.current
         ? activeToolRef.current
@@ -1790,35 +1802,33 @@ export default function App() {
       activeColorKey !== 'highlighter' &&
       !userCustomizedToolColorsRef.current.has(activeColorKey);
 
-    // Smoothly adapt default ink & default paper contrast when flipping Light/Dark mode
-    if (nextTheme === 'light') {
-      for (const toolKey of Object.keys(toolColorsRef.current)) {
-        if (toolKey === 'laser' || toolKey === 'highlighter') continue;
-        if (userCustomizedToolColorsRef.current.has(toolKey)) continue;
-        if (['#F5F0E6', '#F5F4EE', '#F1F5F9', '#FFFFFF'].includes(toolColorsRef.current[toolKey].toUpperCase())) {
-          toolColorsRef.current[toolKey] = '#111111';
-        }
+    const defaultInks = new Set([
+      '#F5F0E6',
+      '#F5F4EE',
+      '#F1F5F9',
+      '#FFFFFF',
+      '#F6F7FB',
+      '#1A2420',
+      '#0F172A',
+      '#0F1115',
+      '#111111',
+      '#000000',
+      '#1C3144',
+      '#141414',
+    ]);
+
+    for (const toolKey of Object.keys(toolColorsRef.current)) {
+      if (toolKey === 'laser' || toolKey === 'highlighter') continue;
+      if (userCustomizedToolColorsRef.current.has(toolKey)) continue;
+      if (defaultInks.has(toolColorsRef.current[toolKey].toUpperCase())) {
+        toolColorsRef.current[toolKey] = nextDef.defaultInkColor;
       }
-      if (canAdaptActive && ['#F5F0E6', '#F5F4EE', '#F1F5F9', '#FFFFFF'].includes(color.toUpperCase())) {
-        setColor('#111111');
-      }
-      if (activePage && ['#1A221F', '#141918', '#121716', '#1C2126', '#13171D', '#0E1117'].includes(activePage.backgroundColor.toUpperCase())) {
-        handleUpdatePaper({ backgroundColor: '#F5F0E6' });
-      }
-    } else {
-      for (const toolKey of Object.keys(toolColorsRef.current)) {
-        if (toolKey === 'laser' || toolKey === 'highlighter') continue;
-        if (userCustomizedToolColorsRef.current.has(toolKey)) continue;
-        if (['#1A2420', '#0F172A', '#0F1115', '#111111', '#000000'].includes(toolColorsRef.current[toolKey].toUpperCase())) {
-          toolColorsRef.current[toolKey] = '#FFFFFF';
-        }
-      }
-      if (canAdaptActive && ['#1A2420', '#0F172A', '#0F1115', '#111111', '#000000'].includes(color.toUpperCase())) {
-        setColor('#FFFFFF');
-      }
-      if (activePage && ['#F5F0E6', '#FFFFFF', '#FAF8F5', '#F4F6F9'].includes(activePage.backgroundColor.toUpperCase())) {
-        handleUpdatePaper({ backgroundColor: '#1A221F' });
-      }
+    }
+    if (canAdaptActive && defaultInks.has(color.toUpperCase())) {
+      setColor(nextDef.defaultInkColor);
+    }
+    if (activePage && ALL_DEFAULT_CANVAS_BGS.has(activePage.backgroundColor.toUpperCase())) {
+      handleUpdatePaper({ backgroundColor: nextDef.defaultCanvasBg });
     }
   };
 
@@ -2035,6 +2045,8 @@ export default function App() {
             notebooks={notebooks}
             pages={pages}
             contentsCache={contentsCache}
+            theme={prefs.theme}
+            onOpenSettings={() => setOpenModal('drawing')}
             currentOpenPage={currentOpenPage}
             onResumeCurrentPage={() => {
               if (!currentOpenPage) return;
@@ -2080,6 +2092,33 @@ export default function App() {
           />
         )}
 
+        <AnimatePresence>
+          {openModal === 'drawing' && (
+            <DrawingSettingsModal
+              key="home-settings-drawer"
+              settings={prefs.drawing}
+              activePage={null}
+              theme={prefs.theme}
+              onSelectTheme={handleSelectTheme}
+              onUpdatePaper={handleUpdatePaper}
+              onChange={handleUpdateDrawingSettings}
+              onRestoreDefaults={() => {
+                setPrefs((prev) => ({ ...prev, drawing: DEFAULT_DRAWING_SETTINGS }));
+                notify('Restored default drawing settings');
+              }}
+              onSaveLocalBackup={async () => {
+                const snap = await createLocalBackupOnDisk();
+                if (snap) {
+                  notify(`Saved local snapshot (${snap.filename})`);
+                } else {
+                  notify('Saved locally in browser storage');
+                }
+              }}
+              onClose={() => setOpenModal(null)}
+            />
+          )}
+        </AnimatePresence>
+
         {confirmState && (
           <ConfirmModal
             title={confirmState.title}
@@ -2105,7 +2144,7 @@ export default function App() {
         )}
 
         {toast && (
-          <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-lg bg-[#1E3B2F] dark:bg-[#1E2824]/95 text-[#F5F0E6] text-xs font-medium border border-[#344840] shadow-xl">
+          <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-lg bg-th-accent text-th-accent-fg text-xs font-medium border border-th-border shadow-xl">
             {toast}
           </div>
         )}
@@ -2114,7 +2153,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#F5F0E6] dark:bg-[#141918] text-[#1A2420] dark:text-[#F5F0E6]">
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-th-bg text-th-fg">
       {/* Hidden Image File Picker */}
       <input
         ref={fileInputRef}
@@ -2223,7 +2262,6 @@ export default function App() {
         onOpenExport={() => setOpenModal('export')}
         onOpenDrawingSettings={() => setOpenModal('drawing')}
         onOpenShortcuts={() => setOpenModal('shortcuts')}
-        onToggleTheme={handleToggleTheme}
         onToggleFullscreen={handleToggleFullscreen}
         shapeDebugMode={shapeDebugMode}
         onToggleShapeDebugMode={() => {
@@ -2241,18 +2279,18 @@ export default function App() {
       {/* FULL-BLEED INFINITE SKETCHPAD CANVAS + FLOATING TOP-RIGHT RADIAL TOOL & COLOR WHEEL */}
       <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden">
         {isLoadingData ? (
-          <div className="flex-1 flex items-center justify-center text-xs text-[#7F8C6A]">
+          <div className="flex-1 flex items-center justify-center text-xs text-th-muted">
             Loading W Board...
           </div>
         ) : !activePage ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
-            <h2 className="text-base font-semibold text-[#1A2420] dark:text-[#F5F0E6]">
+            <h2 className="text-base font-semibold text-th-fg">
               No page open
             </h2>
             <button
               type="button"
               onClick={() => (activeSectionId ? handleCreatePage() : setPagesDrawerOpen(true))}
-              className="px-4 py-2 rounded-lg bg-[#1E3B2F] dark:bg-[#C8B48A] hover:opacity-90 text-[#F5F0E6] dark:text-[#141918] text-xs font-medium transition-opacity"
+              className="px-4 py-2 rounded-lg bg-th-accent hover:bg-th-accent-hover text-th-accent-fg text-xs font-medium transition-colors th-btn-pop"
             >
               {activeSectionId ? 'Create New Page' : 'Open Pages Menu'}
             </button>
@@ -2278,6 +2316,7 @@ export default function App() {
               eraserSize={eraserSize}
               preferredEraserTool={prefs.preferredEraserTool}
               laserDurationMs={prefs.laserDurationMs}
+              laserBlink={Boolean(prefs.laserBlink)}
               manualShapeType={manualShapeType}
               polygonConfig={polygonConfig}
               shapeFillColor="transparent"
@@ -2374,13 +2413,13 @@ export default function App() {
               }}
               onDuplicate={duplicateSelection}
               onRotate={(deg) => {
-                const b = getSelectionBounds(activeContent, selectedRefs);
-                if (!b) return;
+                const frame = getSelectionFrame(activeContent, selectedRefs);
+                if (!frame) return;
                 const next = rotateSelectedObjects(
                   activeContent,
                   selectedRefs,
-                  (b.minX + b.maxX) / 2,
-                  (b.minY + b.maxY) / 2,
+                  frame.cx,
+                  frame.cy,
                   (deg * Math.PI) / 180
                 );
                 handleCommitContent(next, 'Rotate Selection');
@@ -2415,6 +2454,8 @@ export default function App() {
               smoothness={prefs.drawing.smoothness}
               pencilTextured={pencilTextured}
               eraserSize={eraserSize}
+              laserDurationMs={prefs.laserDurationMs}
+              laserBlink={Boolean(prefs.laserBlink)}
               preferredEraserTool={prefs.preferredEraserTool}
               canUndo={activePageId ? historyRef.current.canUndo(activePageId) : false}
               canRedo={activePageId ? historyRef.current.canRedo(activePageId) : false}
@@ -2431,6 +2472,18 @@ export default function App() {
                 setPrefs((prev) => ({
                   ...prev,
                   drawing: { ...prev.drawing, smoothness: Math.max(0, Math.min(100, Math.round(v))) },
+                }));
+              }}
+              onChangeLaserDurationMs={(ms) => {
+                setPrefs((prev) => ({
+                  ...prev,
+                  laserDurationMs: Math.max(500, Math.min(5000, Math.round(ms))),
+                }));
+              }}
+              onChangeLaserBlink={(blink) => {
+                setPrefs((prev) => ({
+                  ...prev,
+                  laserBlink: blink,
                 }));
               }}
               onOpenDrawingSettings={() => setOpenModal('drawing')}
@@ -2495,7 +2548,7 @@ export default function App() {
 
         {/* Quiet transient feedback toast */}
         {toast && (
-          <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-lg bg-[#1E3B2F] dark:bg-[#1E2824]/95 text-[#F5F0E6] text-xs font-medium border border-[#344840] shadow-xl">
+          <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-lg bg-th-accent text-th-accent-fg text-xs font-medium border border-th-border shadow-xl">
             {toast}
           </div>
         )}
@@ -2718,7 +2771,7 @@ export default function App() {
             settings={prefs.drawing}
             activePage={activePage}
             theme={prefs.theme}
-            onToggleTheme={handleToggleTheme}
+            onSelectTheme={handleSelectTheme}
             onUpdatePaper={handleUpdatePaper}
             onChange={handleUpdateDrawingSettings}
             onRestoreDefaults={() => {

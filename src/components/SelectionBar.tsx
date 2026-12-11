@@ -109,6 +109,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
     const containerW = parentEl?.clientWidth || window.innerWidth;
     const containerH = parentEl?.clientHeight || window.innerHeight;
     const barW = barRef.current?.offsetWidth || 340;
+    const barH = barRef.current?.offsetHeight || 40;
 
     const screenCx = ((selectionBounds.minX + selectionBounds.maxX) / 2) * viewport.scale + viewport.x;
     const screenTop = selectionBounds.minY * viewport.scale + viewport.y;
@@ -116,12 +117,13 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
 
     const halfW = barW / 2;
     const clampedLeft = Math.max(halfW + 12, Math.min(containerW - halfW - 12, screenCx));
-    const preferredTop = screenTop - 64;
-    const fallbackBottom = Math.min(containerH - 56, screenBottom + 18);
+    // Clear the selection padding (6px) + rotate stem/knob (30px) + comfortable gap (18px) = 54px above screenTop
+    const preferredTop = screenTop - barH - 54;
+    const fallbackBottom = Math.min(containerH - barH - 12, screenBottom + 48);
     const finalTop = preferredTop >= 10 ? preferredTop : fallbackBottom;
 
     stylePos = {
-      top: Math.max(10, Math.min(containerH - 56, finalTop)),
+      top: Math.max(10, Math.min(containerH - barH - 12, finalTop)),
       left: clampedLeft,
       transform: 'translateX(-50%)',
     };
@@ -132,14 +134,14 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
       ref={barRef}
       style={stylePos}
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute z-30 flex items-center gap-0.5 px-2 py-1 rounded-xl bg-[#FCFBF8]/95 dark:bg-[#1C2522]/95 backdrop-blur-md border border-[#DFD7C5] dark:border-[#2E3C37] shadow-xl text-xs select-none"
+      className="absolute z-30 flex items-center gap-0.5 px-2 py-1 rounded-xl bg-th-surface/95 backdrop-blur-md border border-th-border shadow-xl th-card text-xs text-th-fg select-none"
     >
       {/* Core Shape / Object Quick Actions */}
       <button
         type="button"
         onClick={onDuplicate}
         title="Copy / Duplicate"
-        className="p-1.5 rounded-lg text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] transition-colors"
+        className="p-1.5 rounded-lg text-th-fg-2 hover:bg-th-hover transition-colors"
       >
         <Copy className="w-3.5 h-3.5" />
       </button>
@@ -152,18 +154,18 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
           title="Opacity"
           className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-sans tabular-nums font-medium transition-colors ${
             openPopover === 'opacity'
-              ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-              : 'text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'
+              ? 'bg-th-accent text-th-accent-fg'
+              : 'text-th-fg-2 hover:bg-th-hover'
           }`}
         >
           <Droplets className="w-3.5 h-3.5" />
           <span>{Math.round(selectedOpacity * 100)}%</span>
         </button>
         {openPopover === 'opacity' && (
-          <div className="absolute left-1/2 -translate-x-1/2 top-10 w-44 p-2.5 rounded-xl bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2E3C37] shadow-2xl space-y-1.5 z-40">
-            <div className="flex items-center justify-between text-[11px] font-medium text-[#4B5850] dark:text-[#B5BFB8]">
+          <div className="absolute left-1/2 -translate-x-1/2 top-10 w-44 p-2.5 rounded-xl bg-th-surface border border-th-border shadow-2xl th-card space-y-1.5 z-40">
+            <div className="flex items-center justify-between text-[11px] font-medium text-th-muted">
               <span>Opacity</span>
-              <span className="font-sans tabular-nums text-[10px]">{Math.round(selectedOpacity * 100)}%</span>
+              <span className="font-sans tabular-nums text-[10px] text-th-fg">{Math.round(selectedOpacity * 100)}%</span>
             </div>
             <input
               type="range"
@@ -172,7 +174,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
               step={0.05}
               value={selectedOpacity}
               onChange={(e) => onChangeOpacity(Number(e.target.value))}
-              className="w-full accent-[#7F8C6A] cursor-pointer"
+              className="w-full accent-th-accent cursor-pointer"
             />
           </div>
         )}
@@ -182,7 +184,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
         type="button"
         onClick={() => onRotate(15)}
         title="Rotate +15°"
-        className="p-1.5 rounded-lg text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] transition-colors"
+        className="p-1.5 rounded-lg text-th-fg-2 hover:bg-th-hover transition-colors"
       >
         <RotateCw className="w-3.5 h-3.5" />
       </button>
@@ -191,7 +193,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
         type="button"
         onClick={() => onFlip('horizontal')}
         title="Flip Horizontal"
-        className="p-1.5 rounded-lg text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] transition-colors"
+        className="p-1.5 rounded-lg text-th-fg-2 hover:bg-th-hover transition-colors"
       >
         <FlipHorizontal2 className="w-3.5 h-3.5" />
       </button>
@@ -200,7 +202,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
         type="button"
         onClick={() => onFlip('vertical')}
         title="Flip Vertical"
-        className="p-1.5 rounded-lg text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C] transition-colors"
+        className="p-1.5 rounded-lg text-th-fg-2 hover:bg-th-hover transition-colors"
       >
         <FlipVertical2 className="w-3.5 h-3.5" />
       </button>
@@ -208,7 +210,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
       {/* Style Popover (Color, Width, Fill) */}
       {hasStrokeOrShape && (
         <>
-          <span className="w-px h-4 mx-0.5 bg-[#DFD7C5] dark:bg-[#2E3C37]" />
+          <span className="w-px h-4 mx-0.5 bg-th-border" />
           <div className="relative">
             <button
               type="button"
@@ -216,16 +218,16 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
               title="Color, Width & Fill"
               className={`p-1.5 rounded-lg transition-colors ${
                 openPopover === 'style'
-                  ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                  : 'text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'
+                  ? 'bg-th-accent text-th-accent-fg'
+                  : 'text-th-fg-2 hover:bg-th-hover'
               }`}
             >
               <Palette className="w-3.5 h-3.5" />
             </button>
             {openPopover === 'style' && (
-              <div className="absolute left-1/2 -translate-x-1/2 top-10 w-52 p-2.5 rounded-xl bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2E3C37] shadow-2xl space-y-2.5 z-40">
+              <div className="absolute left-1/2 -translate-x-1/2 top-10 w-52 p-2.5 rounded-xl bg-th-surface border border-th-border shadow-2xl th-card space-y-2.5 z-40">
                 <div className="space-y-1">
-                  <div className="text-[10px] font-medium uppercase tracking-wider text-[#6B7870] dark:text-[#8E9B93]">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-th-muted">
                     Stroke Color
                   </div>
                   <div className="flex items-center justify-between gap-1">
@@ -235,14 +237,14 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                         type="button"
                         onClick={() => onRecolor(hex)}
                         title={`Color ${hex}`}
-                        className="w-5 h-5 rounded-full border border-[#CFC6B3] dark:border-[#3A4A44] hover:scale-110 transition-transform"
+                        className="w-5 h-5 rounded-full border border-th-border-strong hover:scale-110 transition-transform"
                         style={{ backgroundColor: hex }}
                       />
                     ))}
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <div className="text-[10px] font-medium uppercase tracking-wider text-[#6B7870] dark:text-[#8E9B93]">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-th-muted">
                     Width
                   </div>
                   <div className="grid grid-cols-4 gap-1">
@@ -251,7 +253,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                         key={w}
                         type="button"
                         onClick={() => onResizeStroke(w)}
-                        className="py-1 rounded-md font-sans tabular-nums text-[11px] font-medium bg-[#EFE9DC] dark:bg-[#24312C] text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#1E3B2F] dark:hover:bg-[#C8B48A] hover:text-[#F5F0E6] dark:hover:text-[#141918] transition-colors"
+                        className="py-1 rounded-md font-sans tabular-nums text-[11px] font-medium bg-th-surface-2 text-th-fg hover:bg-th-accent hover:text-th-accent-fg transition-colors"
                       >
                         {w}px
                       </button>
@@ -260,7 +262,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                 </div>
                 {hasShape && (
                   <div className="space-y-1">
-                    <div className="text-[10px] font-medium uppercase tracking-wider text-[#6B7870] dark:text-[#8E9B93]">
+                    <div className="text-[10px] font-medium uppercase tracking-wider text-th-muted">
                       Fill
                     </div>
                     <div className="flex items-center justify-between gap-1">
@@ -270,7 +272,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                           type="button"
                           onClick={() => onFillShape(f.value)}
                           title={f.label}
-                          className="w-6 h-6 rounded-md border border-[#CFC6B3] dark:border-[#3A4A44] flex items-center justify-center text-[9px] text-[#6B7870] dark:text-[#8E9B93] hover:scale-105 transition-transform"
+                          className="w-6 h-6 rounded-md border border-th-border-strong flex items-center justify-center text-[9px] text-th-muted hover:scale-105 transition-transform"
                           style={{
                             backgroundColor: f.value === 'transparent' ? undefined : f.value,
                           }}
@@ -281,7 +283,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                     </div>
                     {onPatternShape && (
                       <div className="pt-1.5 space-y-1">
-                        <div className="text-[10px] font-medium uppercase tracking-wider text-[#6B7870] dark:text-[#8E9B93]">
+                        <div className="text-[10px] font-medium uppercase tracking-wider text-th-muted">
                           Hatching
                         </div>
                         <div className="grid grid-cols-3 gap-1">
@@ -296,7 +298,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                               key={pat.id}
                               type="button"
                               onClick={() => onPatternShape(pat.id)}
-                              className="py-1 rounded-md text-[10px] font-medium bg-[#EFE9DC] dark:bg-[#24312C] text-[#1A2420] dark:text-[#F5F0E6] hover:bg-[#1E3B2F] dark:hover:bg-[#C8B48A] hover:text-[#F5F0E6] dark:hover:text-[#141918] transition-colors"
+                              className="py-1 rounded-md text-[10px] font-medium bg-th-surface-2 text-th-fg hover:bg-th-accent hover:text-th-accent-fg transition-colors"
                             >
                               {pat.label}
                             </button>
@@ -318,7 +320,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
           type="button"
           onClick={() => onRestoreOriginalStroke(selectedConvertedShape.id)}
           title="Restore original handwritten stroke"
-          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-[#1E3B2F] dark:text-[#C8B48A] bg-[#C8B48A]/18 hover:bg-[#C8B48A]/28 transition-colors whitespace-nowrap"
+          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-th-fg bg-th-active hover:bg-th-hover transition-colors whitespace-nowrap"
         >
           <Undo2 className="w-3 h-3" />
           Restore
@@ -335,7 +337,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
             type="button"
             onClick={() => onRestoreRawInk(selectedSmoothedStroke.id)}
             title="Restore raw ink"
-            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-[#1E3B2F] dark:text-[#B5BFB8] bg-[#7F8C6A]/18 hover:bg-[#7F8C6A]/28 transition-colors whitespace-nowrap"
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-th-fg bg-th-active hover:bg-th-hover transition-colors whitespace-nowrap"
           >
             <Undo2 className="w-3 h-3" />
             Raw Ink
@@ -349,7 +351,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
             type="button"
             onClick={onGroup}
             title="Group"
-            className="p-1.5 rounded-lg text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+            className="p-1.5 rounded-lg text-th-fg-2 hover:bg-th-hover transition-colors"
           >
             <Group className="w-3.5 h-3.5" />
           </button>
@@ -357,7 +359,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
             type="button"
             onClick={onUngroup}
             title="Ungroup"
-            className="p-1.5 rounded-lg text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+            className="p-1.5 rounded-lg text-th-fg-2 hover:bg-th-hover transition-colors"
           >
             <Ungroup className="w-3.5 h-3.5" />
           </button>
@@ -368,7 +370,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
         type="button"
         onClick={() => onLayer('front')}
         title="Bring to Front"
-        className="p-1.5 rounded-lg text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+        className="p-1.5 rounded-lg text-th-fg-2 hover:bg-th-hover transition-colors"
       >
         <ArrowUpToLine className="w-3.5 h-3.5" />
       </button>
@@ -376,7 +378,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
         type="button"
         onClick={() => onLayer('back')}
         title="Send to Back"
-        className="p-1.5 rounded-lg text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]"
+        className="p-1.5 rounded-lg text-th-fg-2 hover:bg-th-hover transition-colors"
       >
         <ArrowDownToLine className="w-3.5 h-3.5" />
       </button>
@@ -388,27 +390,27 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
             type="button"
             onClick={() => setOpenPopover((v) => (v === 'crop' ? null : 'crop'))}
             title="Crop Image"
-            className={`p-1.5 rounded-lg ${
+            className={`p-1.5 rounded-lg transition-colors ${
               openPopover === 'crop'
-                ? 'bg-[#1E3B2F] dark:bg-[#C8B48A] text-[#F5F0E6] dark:text-[#141918]'
-                : 'text-[#4B5850] dark:text-[#D5DBD6] hover:bg-[#EFE9DC] dark:hover:bg-[#24302C]'
+                ? 'bg-th-accent text-th-accent-fg'
+                : 'text-th-fg-2 hover:bg-th-hover'
             }`}
           >
             <Crop className="w-3.5 h-3.5" />
           </button>
           {openPopover === 'crop' && (
-            <div className="absolute right-0 top-10 w-52 p-3 rounded-xl bg-[#FCFBF8] dark:bg-[#1C2522] border border-[#DFD7C5] dark:border-[#2E3C37] shadow-2xl space-y-2 z-40">
-              <div className="flex items-center justify-between text-[11px] font-medium text-[#4B5850] dark:text-[#B5BFB8]">
+            <div className="absolute right-0 top-10 w-52 p-3 rounded-xl bg-th-surface border border-th-border shadow-2xl th-card space-y-2 z-40">
+              <div className="flex items-center justify-between text-[11px] font-medium text-th-muted">
                 <span>Crop Image</span>
                 <button
                   type="button"
                   onClick={() => onUpdateImageCrop(selectedImage.id, { x: 0, y: 0, w: 1, h: 1 })}
-                  className="text-[#1E3B2F] dark:text-[#C8B48A] hover:underline"
+                  className="text-th-accent hover:underline"
                 >
                   Reset
                 </button>
               </div>
-              <label className="block space-y-0.5 text-[10px] text-[#6B7870] dark:text-[#8E9B93]">
+              <label className="block space-y-0.5 text-[10px] text-th-muted">
                 <span>Left ({Math.round(selectedImage.crop.x * 100)}%)</span>
                 <input
                   type="range"
@@ -424,10 +426,10 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                       w: Math.max(0.2, Math.min(selectedImage.crop.w, 1 - x)),
                     });
                   }}
-                  className="w-full accent-[#7F8C6A]"
+                  className="w-full accent-th-accent"
                 />
               </label>
-              <label className="block space-y-0.5 text-[10px] text-[#6B7870] dark:text-[#8E9B93]">
+              <label className="block space-y-0.5 text-[10px] text-th-muted">
                 <span>Width ({Math.round(selectedImage.crop.w * 100)}%)</span>
                 <input
                   type="range"
@@ -438,10 +440,10 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                   onChange={(e) =>
                     onUpdateImageCrop(selectedImage.id, { ...selectedImage.crop, w: Number(e.target.value) })
                   }
-                  className="w-full accent-[#7F8C6A]"
+                  className="w-full accent-th-accent"
                 />
               </label>
-              <label className="block space-y-0.5 text-[10px] text-[#6B7870] dark:text-[#8E9B93]">
+              <label className="block space-y-0.5 text-[10px] text-th-muted">
                 <span>Top ({Math.round(selectedImage.crop.y * 100)}%)</span>
                 <input
                   type="range"
@@ -457,10 +459,10 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                       h: Math.max(0.2, Math.min(selectedImage.crop.h, 1 - y)),
                     });
                   }}
-                  className="w-full accent-[#7F8C6A]"
+                  className="w-full accent-th-accent"
                 />
               </label>
-              <label className="block space-y-0.5 text-[10px] text-[#6B7870] dark:text-[#8E9B93]">
+              <label className="block space-y-0.5 text-[10px] text-th-muted">
                 <span>Height ({Math.round(selectedImage.crop.h * 100)}%)</span>
                 <input
                   type="range"
@@ -471,7 +473,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                   onChange={(e) =>
                     onUpdateImageCrop(selectedImage.id, { ...selectedImage.crop, h: Number(e.target.value) })
                   }
-                  className="w-full accent-[#7F8C6A]"
+                  className="w-full accent-th-accent"
                 />
               </label>
             </div>
@@ -479,7 +481,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
         </div>
       )}
 
-      <span className="w-px h-4 mx-0.5 bg-[#DFD7C5] dark:bg-[#2E3C37]" />
+      <span className="w-px h-4 mx-0.5 bg-th-border" />
       <button
         type="button"
         onClick={onDelete}
