@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
-  "title": "W Board 1.4.0",
+  "version": "1.4.1",
+  "title": "W Board 1.4.1",
   "summary": "Added shape hatching, dotted and dashed pen ink, laser pointer, refined graph opacity, and smoother pen feel.",
   "features": [
     "Diagonal hatch and cross-hatch fill styles for shapes with thin, low-opacity organic lines and high-contrast red default color",
