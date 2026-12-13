@@ -116,21 +116,22 @@ export function getStabilizerParams(smoothnessPercent: number): StabilizerParams
     };
   }
 
-  // Crisp paper-like stabilization at low smoothness (1-15%), smoothly ramping into calligraphic fairing at 25-99%
-  const minCutoff = 18.0 * Math.pow(0.025, Math.pow(s, 0.72));
-  const beta = 0.22 * Math.pow(1 - s, 1.8) + 0.002;
-  const minDist = 0.35 + 2.1 * Math.pow(s, 1.25);
-  const emaWeight = clamp(0.95 - 0.72 * Math.pow(s, 0.8), 0.24, 0.95);
+  // Smooth continuous ramp from 1% (virtually raw with tiny micro-polish) to 99% (nearly taut straight line)
+  const minCutoff = 55.0 * Math.pow(0.032, Math.pow(s, 0.65));
+  const beta = 0.28 * Math.pow(1 - s, 1.8) + 0.002;
+  const minDist = 0.15 + 2.2 * Math.pow(s, 1.35);
+  const emaWeight = clamp(1 - 0.72 * Math.pow(s, 0.92), 0.28, 0.995);
 
   // Perceptually progressive Gaussian sigma in pixels along arc length:
-  // 1% -> ~0.35px | 5% -> ~0.72px | 10% -> ~1.55px | 25% -> ~6.2px | 50% -> ~22px | 75% -> ~50px | 95% -> ~94px
-  const sigmaPx = 0.22 + 34 * Math.pow(s, 1.52) + 66 * Math.pow(s, 2.8);
+  // 1% -> ~0.12px | 5% -> ~0.55px | 10% -> ~1.35px | 25% -> ~5.8px | 50% -> ~22px | 75% -> ~51px | 99% -> ~102px
+  const sigmaPx = 0.08 + 34 * Math.pow(s, 1.55) + 68 * Math.pow(s, 2.75);
 
-  // Gentle direct chord interpolation above 65% so 80% -> 99% glides continuously toward 100% straight line
-  const chordPull = s <= 0.65 ? 0 : clamp(Math.pow((s - 0.65) / 0.35, 1.5) * 0.72, 0, 0.72);
+  // Smooth direct chord interpolation above 55% reaching 0.96 at 99% so 99% -> 100% has zero sudden snap
+  const chordPull = s <= 0.55 ? 0 : clamp(Math.pow((s - 0.55) / 0.45, 1.35) * 0.96, 0, 0.96);
 
-  // Skip Chaikin corner-cutting below 15% so everyday handwriting keeps crisp pen-on-paper corners
-  const chaikinPasses = sPct >= 35 ? 2 : sPct >= 15 ? 1 : 0;
+  // Progressive Chaikin corner-cutting: keep low smoothness (1-19%) razor-crisp for handwriting,
+  // smoothly ramping into 1 pass at 20%+ and 2 passes at 45%+
+  const chaikinPasses = sPct >= 45 ? 2 : sPct >= 20 ? 1 : 0;
 
   return {
     smoothness: sPct,
@@ -258,24 +259,24 @@ function applySpatialCurveFairing(
   const firstPt = rawInput[0];
   const lastPt = rawInput[rawInput.length - 1];
 
-  // Uniformly resample along arc length (fine spacing at low smoothness preserves tight handwritten letter corners)
-  const targetStep =
-    params.smoothness <= 12
-      ? Math.max(1.15, Math.min(1.85, params.sigmaPx * 1.15 + 0.9))
-      : isLivePreview
-        ? Math.max(1.8, Math.min(3.4, params.sigmaPx * 0.18))
-        : Math.max(1.6, Math.min(3.2, params.sigmaPx * 0.16));
+  // Continuous arc-length resampling step across 1..99% (no abrupt jump at any integer threshold)
+  const s = clamp(params.smoothness / 100, 0, 1);
+  const lowBlend = clamp(s / 0.25, 0, 1);
+  const baseStep = 1.15 + lowBlend * (isLivePreview ? 1.45 : 1.15);
+  const targetStep = clamp(Math.max(baseStep, params.sigmaPx * (isLivePreview ? 0.18 : 0.16)), 1.15, isLivePreview ? 3.4 : 3.2);
   const { pts, step } = resampleUniformArc(rawInput, targetStep, isLivePreview ? 420 : 680);
   const n = pts.length;
   if (n <= 2) return pts;
 
-  // Preserve crisp handwriting corners (v, w, m, n, z, 2, 7) at low-to-medium smoothness (1–35%)
-  // so writing feels sharp and authentic like ink on paper, while 36%+ produces flowing curves.
+  // Preserve crisp handwriting corners (v, w, m, n, z, 2, 7) at low-to-medium smoothness (1–36%)
+  // with smooth continuous ramp so every 1% step behaves predictably.
   const cuspLock = new Float32Array(n);
   const cuspMaxLock = params.smoothness >= 36 ? 0 : clamp(0.84 * (1 - params.smoothness / 36), 0, 0.84);
   if (cuspMaxLock > 0.02 && n >= 5) {
-    const cornerDegThreshold = params.smoothness <= 12 ? 64 : 88;
-    const win = clamp(Math.round((params.smoothness <= 12 ? 5.5 : 8.5) / step), 1, Math.floor((n - 1) / 3));
+    const cornerT = clamp(params.smoothness / 36, 0, 1);
+    const cornerDegThreshold = 62 + cornerT * 28;
+    const winPx = 5.2 + cornerT * 3.8;
+    const win = clamp(Math.round(winPx / step), 1, Math.floor((n - 1) / 3));
     for (let i = win; i < n - win; i++) {
       const turn = turnAngleDeg(pts[i - win], pts[i], pts[i + win]);
       if (turn > cornerDegThreshold) {
@@ -375,9 +376,9 @@ function applySpatialCurveFairing(
   const passes = isLivePreview ? Math.min(1, params.chaikinPasses) : params.chaikinPasses;
   const refined = passes > 0 && smoothed.length <= 420 ? chaikinRefine(smoothed, passes) : smoothed;
 
-  // Decimate collinear / ultra-dense micro-points lightly so rendered paths stay fast & crisp
+  // Decimate collinear / ultra-dense micro-points smoothly so rendered paths stay fast & crisp
   const out: StrokePoint[] = [refined[0]];
-  const keepStep = params.smoothness <= 12 ? 1.15 : isLivePreview ? 2.0 : 1.5;
+  const keepStep = 1.12 + lowBlend * (isLivePreview ? 0.88 : 0.42);
   for (let i = 1; i < refined.length - 1; i++) {
     const prev = out[out.length - 1];
     if (Math.hypot(refined[i].x - prev.x, refined[i].y - prev.y) >= keepStep) {
@@ -590,9 +591,6 @@ export class RealtimeStrokeStabilizer {
 
     if (this.streamPoints.length <= 2) {
       this.renderPoints = this.streamPoints.map((p) => ({ ...p }));
-    } else if (this.smoothness <= 5) {
-      // At 1-5%, keep live ink razor-sharp with only ultra-light micro-jitter fairing on the last interior point
-      this.renderPoints = applySpatialCurveFairing(this.streamPoints, this.params, true);
     } else {
       // Live arc-length Gaussian + chord fairing: exact smoothness visible immediately while writing!
       this.renderPoints = applySpatialCurveFairing(this.streamPoints, this.params, true);
@@ -644,7 +642,17 @@ export class RealtimeStrokeStabilizer {
       };
     }
 
-    // 0% to 99% — Commit the exact live smoothed stroke so nothing jumps after lifting the pen
+    // 0% to 99% — Commit the exact live smoothed stroke; at high smoothness (>55%), anchor final tip smoothly to lastRaw
+    if (this.smoothness > 55 && !this.appendOnly && this.streamPoints.length >= 2) {
+      const anchoredStream = [...this.streamPoints.slice(0, -1), { ...lastRaw }];
+      const committed = applySpatialCurveFairing(anchoredStream, this.params, false);
+      this.renderPoints = committed;
+      return {
+        points: committed,
+        rawPoints: this.rawPoints.map((p) => ({ ...p })),
+      };
+    }
+
     const committed = this.renderPoints.map((p) => ({ ...p }));
     this.renderPoints = committed;
     return {

@@ -16,6 +16,7 @@ export interface StoredWorkspace {
 export interface StoredNotebook {
   id: string;
   workspaceId: string;
+  parentId?: string;
   ownerId: string;
   name: string;
   description?: string;
@@ -140,6 +141,7 @@ export class LocalSqliteStore {
       CREATE TABLE IF NOT EXISTS notebooks (
         id TEXT PRIMARY KEY,
         workspace_id TEXT NOT NULL,
+        parent_id TEXT,
         name TEXT NOT NULL,
         description TEXT,
         color TEXT NOT NULL,
@@ -203,6 +205,16 @@ export class LocalSqliteStore {
         saved_at INTEGER NOT NULL
       );
     `);
+
+    // Ensure parent_id column exists on pre-existing SQLite databases
+    try {
+      const nbCols = this.db.prepare('PRAGMA table_info(notebooks)').all() as Array<{ name?: string }>;
+      if (!nbCols.some((c) => c.name === 'parent_id')) {
+        this.db.exec('ALTER TABLE notebooks ADD COLUMN parent_id TEXT');
+      }
+    } catch {
+      // ignore if already present
+    }
   }
 
   getBootstrap(): {
@@ -216,7 +228,7 @@ export class LocalSqliteStore {
 
     const nbRows = this.db
       .prepare(
-        'SELECT id, workspace_id, name, description, color, icon, sort_order, created_at, updated_at FROM notebooks ORDER BY sort_order ASC, created_at ASC'
+        'SELECT id, workspace_id, parent_id, name, description, color, icon, sort_order, created_at, updated_at FROM notebooks ORDER BY sort_order ASC, created_at ASC'
       )
       .all() as Array<Record<string, unknown>>;
 
@@ -283,6 +295,7 @@ export class LocalSqliteStore {
             notebooks: nbRows.map((r) => ({
               id: String(r.id),
               workspaceId: String(r.workspace_id),
+              parentId: r.parent_id ? String(r.parent_id) : undefined,
               ownerId: 'local',
               name: String(r.name),
               description: r.description ? String(r.description) : undefined,
@@ -358,12 +371,13 @@ export class LocalSqliteStore {
       }
 
       const insNb = this.db.prepare(
-        'INSERT INTO notebooks (id, workspace_id, name, description, color, icon, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO notebooks (id, workspace_id, parent_id, name, description, color, icon, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       );
       for (const n of payload.notebooks) {
         insNb.run(
           sanitizeId(n.id, 'nb'),
           sanitizeId(n.workspaceId, 'ws'),
+          n.parentId ? sanitizeId(n.parentId, 'nb') : null,
           String(n.name || 'Untitled Notebook').slice(0, 120),
           n.description ? String(n.description).slice(0, 500) : null,
           String(n.color || '#3B82F6').slice(0, 24),

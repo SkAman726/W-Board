@@ -361,6 +361,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   const lassoPointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const laserTrailsRef = useRef<LaserTrail[]>([]);
   const activeLaserRef = useRef<LaserTrail | null>(null);
+  const laserStabilizerRef = useRef<RealtimeStrokeStabilizer | null>(null);
   const cursorWorldRef = useRef<{ x: number; y: number } | null>(null);
   const lastInkScreenPosRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const lastPenTimeRef = useRef<number>(0);
@@ -1289,7 +1290,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         rotation: 0,
         htmlContent: '',
         plainText: '',
-        fontFamily: '"Nunito Sans", sans-serif',
+        fontFamily: '"PP Neue Machina", "Neue Machina", "Syne", sans-serif',
         fontSize: 18,
         color: color,
         backgroundColor: 'transparent',
@@ -1400,14 +1401,30 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       return;
     }
 
-    // Laser Pointer (ephemeral symmetric glowing beam)
+    // Laser Pointer (ephemeral solid glowing beam with per-tool smoothness)
     if (effectiveTool === 'laser') {
+      const laserStab = new RealtimeStrokeStabilizer(
+        smoothness,
+        false,
+        viewportRef.current.scale,
+        false
+      );
+      const initialLaserPts = laserStab.begin({
+        x: world.x,
+        y: world.y,
+        p: 0.5,
+        tx: 0,
+        ty: 0,
+        t: now,
+      });
+      laserStabilizerRef.current = laserStab;
       const trail: LaserTrail = {
         id: `laser-${Date.now()}`,
         color: color || '#EF4444',
         size: Math.max(4, size),
         blink: toolStyleRef.current.laserBlink,
-        points: [{ x: world.x, y: world.y, t: now }],
+        smoothness,
+        points: initialLaserPts.map((pt) => ({ x: pt.x, y: pt.y, t: pt.t || now })),
       };
       activeLaserRef.current = trail;
       scheduleActiveRender();
@@ -1448,11 +1465,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
 
       const isPatternedPen =
         effectiveTool === 'pen' && (penStrokeStyle === 'dotted' || penStrokeStyle === 'dashed');
+      const isTexturedPencil = effectiveTool === 'pencil' && pencilTextured;
       const stabilizer = new RealtimeStrokeStabilizer(
         smoothness,
         useHardwarePressure,
         viewportRef.current.scale,
-        isPatternedPen
+        isPatternedPen || isTexturedPencil
       );
       stabilizerRef.current = stabilizer;
       const initialPoints = stabilizer.begin(pt);
@@ -1781,9 +1799,26 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       return;
     }
 
-    // 6. Active Laser Pointer
+    // 6. Active Laser Pointer (real-time stabilized with per-tool smoothness)
     if (activeLaserRef.current) {
-      activeLaserRef.current.points.push({ x: world.x, y: world.y, t: now });
+      const laserStab = laserStabilizerRef.current;
+      if (laserStab) {
+        const stabilized = laserStab.addPoint({
+          x: world.x,
+          y: world.y,
+          p: 0.5,
+          tx: 0,
+          ty: 0,
+          t: now,
+        });
+        activeLaserRef.current.points = stabilized.map((pt, idx) => ({
+          x: pt.x,
+          y: pt.y,
+          t: idx === stabilized.length - 1 ? now : pt.t || now,
+        }));
+      } else {
+        activeLaserRef.current.points.push({ x: world.x, y: world.y, t: now });
+      }
       scheduleActiveRender();
       return;
     }
@@ -1974,6 +2009,25 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     }
 
     if (activeLaserRef.current) {
+      const laserStab = laserStabilizerRef.current;
+      if (laserStab) {
+        const upWorld = screenToWorld(e.clientX, e.clientY);
+        const nowTs = performance.now();
+        const finalized = laserStab.finalize({
+          x: upWorld.x,
+          y: upWorld.y,
+          p: 0.5,
+          tx: 0,
+          ty: 0,
+          t: nowTs,
+        });
+        activeLaserRef.current.points = finalized.points.map((pt, idx) => ({
+          x: pt.x,
+          y: pt.y,
+          t: idx === finalized.points.length - 1 ? nowTs : pt.t || nowTs,
+        }));
+      }
+      laserStabilizerRef.current = null;
       laserTrailsRef.current.push(activeLaserRef.current);
       activeLaserRef.current = null;
       scheduleActiveRender();

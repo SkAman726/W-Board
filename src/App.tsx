@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { createStarterData, DEFAULT_DRAWING_SETTINGS, DEFAULT_PREFERENCES } from './lib/defaults';
+import {
+  createStarterData,
+  DEFAULT_DRAWING_SETTINGS,
+  DEFAULT_PREFERENCES,
+  DEFAULT_TOOL_SMOOTHNESS,
+} from './lib/defaults';
 import {
   ALL_DEFAULT_CANVAS_BGS,
   getThemeDefinition,
@@ -37,12 +42,12 @@ import {
   rotateSelectedObjects,
 } from './engine/spatialIndex';
 import { MinimalTopBar } from './components/MinimalTopBar';
+import { ModernBoardChrome } from './components/ModernBoardChrome';
 import { HomeScreen } from './components/HomeScreen';
 import { RadialToolWheel } from './components/RadialToolWheel';
 import { Sidebar } from './components/Sidebar';
 import { SelectionBar } from './components/SelectionBar';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
-import { ShapeDebugPanel } from './components/ShapeDebugPanel';
 import { DrawingSettingsModal } from './components/DrawingSettingsModal';
 import { LoadingScreen } from './components/LoadingScreen';
 import { UpdateModal } from './components/UpdateModal';
@@ -89,7 +94,10 @@ import type {
 } from './types';
 
 const PREFS_STORAGE_KEY = 'skribble_preferences_v2';
+const THEME_STORAGE_KEY = 'wboard_theme_v1';
 const LOCAL_OWNER_ID = 'local';
+
+const SMOOTHNESS_TOOLS = new Set<string>(['pen', 'pencil', 'laser', 'fountain', 'brush', 'highlighter']);
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -101,10 +109,21 @@ function mergePreferences(parsed?: Partial<AppPreferences> | null): AppPreferenc
     !parsed.laserDurationMs || parsed.laserDurationMs === 2200
       ? DEFAULT_PREFERENCES.laserDurationMs
       : parsed.laserDurationMs;
+  const mergedSmoothness =
+    typeof parsed.drawing?.smoothness === 'number'
+      ? Math.max(0, Math.min(100, Math.round(parsed.drawing.smoothness)))
+      : DEFAULT_DRAWING_SETTINGS.smoothness;
+  const mergedToolSmoothness: Record<string, number> = {
+    ...DEFAULT_TOOL_SMOOTHNESS,
+    pen: mergedSmoothness,
+    ...(parsed.drawing?.toolSmoothness || {}),
+  };
   return {
     ...DEFAULT_PREFERENCES,
     ...parsed,
     theme: normalizeThemeMode(parsed.theme),
+    boardLayout: parsed.boardLayout === 'current' ? 'current' : 'new',
+    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : undefined,
     laserDurationMs,
     laserBlink: Boolean(parsed.laserBlink),
     // Palm rejection & auto shape recognition are permanently enabled
@@ -114,17 +133,43 @@ function mergePreferences(parsed?: Partial<AppPreferences> | null): AppPreferenc
       parsed.preferredEraserTool === 'partial-eraser' ? 'partial-eraser' : 'stroke-eraser',
     toolbar: { ...DEFAULT_PREFERENCES.toolbar, ...(parsed.toolbar || {}) },
     shortcuts: { ...DEFAULT_PREFERENCES.shortcuts, ...(parsed.shortcuts || {}) },
-    drawing: { ...DEFAULT_DRAWING_SETTINGS, ...(parsed.drawing || {}) },
+    drawing: {
+      ...DEFAULT_DRAWING_SETTINGS,
+      ...(parsed.drawing || {}),
+      smoothness: mergedSmoothness,
+      toolSmoothness: mergedToolSmoothness,
+    },
   };
 }
 
 function loadSavedPreferences(): AppPreferences {
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!raw) return DEFAULT_PREFERENCES;
-    return mergePreferences(JSON.parse(raw) as Partial<AppPreferences>);
+    const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    if (!raw) {
+      if (savedTheme) {
+        return { ...DEFAULT_PREFERENCES, theme: normalizeThemeMode(savedTheme) };
+      }
+      return DEFAULT_PREFERENCES;
+    }
+    const merged = mergePreferences(JSON.parse(raw) as Partial<AppPreferences>);
+    if (savedTheme) {
+      const normalizedSaved = normalizeThemeMode(savedTheme);
+      if (merged.theme !== normalizedSaved) {
+        return { ...merged, theme: normalizedSaved };
+      }
+    }
+    return merged;
   } catch {
     return DEFAULT_PREFERENCES;
+  }
+}
+
+function hasSavedLocalPreferences(): boolean {
+  try {
+    return Boolean(localStorage.getItem(PREFS_STORAGE_KEY) || localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return false;
   }
 }
 
@@ -255,10 +300,8 @@ export default function App() {
   const [updateInstallError, setUpdateInstallError] = useState<string | null>(null);
   const dismissedUpdateVersionRef = useRef<string | null>(null);
 
-  // Corner-Based Shape Recognition config and optional debug telemetry
-  const [shapeConfig, setShapeConfig] = useState<ShapeRecognitionConfig>(DEFAULT_SHAPE_RECOGNITION_CONFIG);
-  const [shapeDebugMode, setShapeDebugMode] = useState(false);
-  const [lastShapeDebug, setLastShapeDebug] = useState<ShapeClassificationDebug | null>(null);
+  // Corner-Based Shape Recognition config
+  const [shapeConfig] = useState<ShapeRecognitionConfig>(DEFAULT_SHAPE_RECOGNITION_CONFIG);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -271,9 +314,13 @@ export default function App() {
 
   // Persist preferences locally (localStorage + SQLite) & sync HTML dark class + Electron GPU mode
   const didBootstrapSettingsRef = useRef(false);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+
   useEffect(() => {
     try {
       localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+      localStorage.setItem(THEME_STORAGE_KEY, prefs.theme);
     } catch {
       // ignore storage quota errors
     }
@@ -306,24 +353,39 @@ export default function App() {
         if (cancelled) return;
 
         if (boot.settings) {
-          const merged = mergePreferences(boot.settings);
-          setPrefs(merged);
-          const bootColors = buildDefaultToolColors(merged.drawing.defaultPenColor, merged.penPresets);
-          for (const [k, v] of Object.entries(bootColors)) {
-            if (!userCustomizedToolColorsRef.current.has(k)) {
-              toolColorsRef.current[k] = v;
+          const localHasSaved = hasSavedLocalPreferences();
+          const localCurrent = prefsRef.current;
+          const localTs = localCurrent.updatedAt ?? 0;
+          const bootTs = typeof boot.settings.updatedAt === 'number' ? boot.settings.updatedAt : 0;
+          // Only adopt SQLite settings when local storage has no saved preferences yet,
+          // OR when SQLite holds a strictly newer snapshot. Never let stale SQLite overwrite a chosen theme.
+          const shouldAdoptBoot = !localHasSaved || (bootTs > 0 && bootTs > localTs);
+
+          if (shouldAdoptBoot) {
+            const merged = mergePreferences(boot.settings);
+            setPrefs(merged);
+            const bootColors = buildDefaultToolColors(merged.drawing.defaultPenColor, merged.penPresets);
+            for (const [k, v] of Object.entries(bootColors)) {
+              if (!userCustomizedToolColorsRef.current.has(k)) {
+                toolColorsRef.current[k] = v;
+              }
             }
+            const currentToolKey =
+              activeToolRef.current in toolColorsRef.current
+                ? activeToolRef.current
+                : lastColoredToolRef.current;
+            setColor(toolColorsRef.current[currentToolKey] ?? merged.drawing.defaultPenColor);
+            const bootWidths = buildDefaultToolWidths(merged.drawing.defaultPenSize, merged.penPresets);
+            setToolWidths(bootWidths);
+            toolWidthsRef.current = bootWidths;
+            setSize(bootWidths[activeToolRef.current] ?? merged.drawing.defaultPenSize);
+            setOpacity(merged.drawing.defaultPenOpacity);
+          } else {
+            // Sync fresher local preferences (including selected theme) back to SQLite immediately
+            persistSettingsLocal(localCurrent, true);
           }
-          const currentToolKey =
-            activeToolRef.current in toolColorsRef.current
-              ? activeToolRef.current
-              : lastColoredToolRef.current;
-          setColor(toolColorsRef.current[currentToolKey] ?? merged.drawing.defaultPenColor);
-          const bootWidths = buildDefaultToolWidths(merged.drawing.defaultPenSize, merged.penPresets);
-          setToolWidths(bootWidths);
-          toolWidthsRef.current = bootWidths;
-          setSize(bootWidths[activeToolRef.current] ?? merged.drawing.defaultPenSize);
-          setOpacity(merged.drawing.defaultPenOpacity);
+        } else if (hasSavedLocalPreferences()) {
+          persistSettingsLocal(prefsRef.current, true);
         }
         didBootstrapSettingsRef.current = true;
 
@@ -878,7 +940,46 @@ export default function App() {
   }, []);
 
   const handleUpdateDrawingSettings = useCallback((next: DrawingSettings) => {
-    setPrefs((prev) => ({ ...prev, drawing: next }));
+    setPrefs((prev) => {
+      const updated: AppPreferences = {
+        ...prev,
+        updatedAt: Date.now(),
+        drawing: {
+          ...next,
+          toolSmoothness: {
+            ...DEFAULT_TOOL_SMOOTHNESS,
+            ...(prev.drawing.toolSmoothness || {}),
+            ...(next.toolSmoothness || {}),
+          },
+        },
+      };
+      return updated;
+    });
+  }, []);
+
+  // Independent per-tool smoothness getter & setter (pen, pencil, laser, brush, highlighter, fountain)
+  const activeSmoothnessToolKey = SMOOTHNESS_TOOLS.has(activeTool) ? activeTool : 'pen';
+  const activeToolSmoothness =
+    prefs.drawing.toolSmoothness?.[activeSmoothnessToolKey] ??
+    DEFAULT_TOOL_SMOOTHNESS[activeSmoothnessToolKey] ??
+    prefs.drawing.smoothness;
+
+  const handleChangeToolSmoothness = useCallback((val: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(val)));
+    const targetTool = SMOOTHNESS_TOOLS.has(activeToolRef.current) ? activeToolRef.current : 'pen';
+    setPrefs((prev) => ({
+      ...prev,
+      updatedAt: Date.now(),
+      drawing: {
+        ...prev.drawing,
+        smoothness: targetTool === 'pen' ? clamped : prev.drawing.smoothness,
+        toolSmoothness: {
+          ...DEFAULT_TOOL_SMOOTHNESS,
+          ...(prev.drawing.toolSmoothness || {}),
+          [targetTool]: clamped,
+        },
+      },
+    }));
   }, []);
 
   // --- Image Insertion ---
@@ -1347,12 +1448,13 @@ export default function App() {
   };
 
   // --- Home Screen Folder & Note Helpers ---
-  const handleCreateHomeFolder = (name: string): string | undefined => {
+  const handleCreateHomeFolder = (name: string, parentId?: string): string | undefined => {
     const now = Date.now();
     const nb: Notebook = {
       id: makeId('nb'),
       workspaceId: activeWorkspaceId || workspaces[0]?.id || 'ws-studio-default',
       ownerId: LOCAL_OWNER_ID,
+      parentId: parentId || undefined,
       name,
       color: '#7F8C6A',
       icon: '📓',
@@ -1547,17 +1649,35 @@ export default function App() {
   const handleDeleteNotebook = (id: string) => {
     const nb = notebooks.find((n) => n.id === id);
     if (!nb) return;
+    // Collect this folder and all nested subfolders recursively
+    const removeIds = new Set<string>([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const item of notebooks) {
+        if (item.parentId && removeIds.has(item.parentId) && !removeIds.has(item.id)) {
+          removeIds.add(item.id);
+          grew = true;
+        }
+      }
+    }
+    const subCount = removeIds.size - 1;
     setConfirmState({
-      title: 'Delete Notebook',
-      message: `Delete "${nb.name}" and all its sections and pages? This cannot be undone.`,
+      title: 'Delete Folder',
+      message:
+        subCount > 0
+          ? `Delete "${nb.name}", its ${subCount} subfolder${subCount === 1 ? '' : 's'}, and all pages inside? This cannot be undone.`
+          : `Delete "${nb.name}" and all its sections and pages? This cannot be undone.`,
       onConfirm: () => {
-        const nbPages = pages.filter((p) => p.notebookId === id);
-        setNotebooks((prev) => prev.filter((n) => n.id !== id));
-        setSections((prev) => prev.filter((s) => s.notebookId !== id));
-        setPages((prev) => prev.filter((p) => p.notebookId !== id));
+        const nbPages = pages.filter((p) => removeIds.has(p.notebookId));
+        setNotebooks((prev) => prev.filter((n) => !removeIds.has(n.id)));
+        setSections((prev) => prev.filter((s) => !removeIds.has(s.notebookId)));
+        setPages((prev) => prev.filter((p) => !removeIds.has(p.notebookId)));
         for (const p of nbPages) deletePageContentLocal(p.id);
-        if (activeNotebookId === id) {
-          const remaining = notebooks.filter((n) => n.id !== id && n.workspaceId === activeWorkspaceId);
+        if (removeIds.has(activeNotebookId)) {
+          const remaining = notebooks.filter(
+            (n) => !removeIds.has(n.id) && n.workspaceId === activeWorkspaceId
+          );
           const nextNb = remaining[0];
           setActiveNotebookId(nextNb?.id || '');
           const nextSec = sections.find((s) => s.notebookId === nextNb?.id);
@@ -1566,7 +1686,7 @@ export default function App() {
           setActivePageId(nextPg?.id || '');
         }
         setConfirmState(null);
-        notify(`Deleted notebook "${nb.name}"`);
+        notify(`Deleted "${nb.name}"`);
       },
     });
   };
@@ -1791,7 +1911,21 @@ export default function App() {
   }, [activePage?.id, activePage?.backgroundColor]);
 
   const handleSelectTheme = (nextTheme: ThemeMode) => {
-    setPrefs((prev) => ({ ...prev, theme: nextTheme }));
+    setPrefs((prev) => {
+      const next: AppPreferences = {
+        ...prev,
+        theme: nextTheme,
+        updatedAt: Date.now(),
+      };
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      persistSettingsLocal(next, true);
+      return next;
+    });
     const nextDef = getThemeDefinition(nextTheme);
     const activeColorKey =
       activeToolRef.current in toolColorsRef.current
@@ -2015,9 +2149,7 @@ export default function App() {
   );
 
   const handleShapeConverted = useCallback(
-    (_shape: PageContentData['shapes'][number], debug: ShapeClassificationDebug) => {
-      setLastShapeDebug(debug);
-    },
+    (_shape: PageContentData['shapes'][number], _debug: ShapeClassificationDebug) => {},
     []
   );
 
@@ -2099,11 +2231,26 @@ export default function App() {
               settings={prefs.drawing}
               activePage={null}
               theme={prefs.theme}
+              boardLayout={prefs.boardLayout}
               onSelectTheme={handleSelectTheme}
+              onChangeBoardLayout={(boardLayout) =>
+                setPrefs((prev) => {
+                  const next: AppPreferences = { ...prev, boardLayout, updatedAt: Date.now() };
+                  persistSettingsLocal(next, true);
+                  return next;
+                })
+              }
               onUpdatePaper={handleUpdatePaper}
               onChange={handleUpdateDrawingSettings}
               onRestoreDefaults={() => {
-                setPrefs((prev) => ({ ...prev, drawing: DEFAULT_DRAWING_SETTINGS }));
+                setPrefs((prev) => ({
+                  ...prev,
+                  updatedAt: Date.now(),
+                  drawing: {
+                    ...DEFAULT_DRAWING_SETTINGS,
+                    toolSmoothness: { ...DEFAULT_TOOL_SMOOTHNESS },
+                  },
+                }));
                 notify('Restored default drawing settings');
               }}
               onSaveLocalBackup={async () => {
@@ -2172,109 +2319,103 @@ export default function App() {
         }}
       />
 
-      {/* SLIM CONCEPTS-INSPIRED TOP BAR */}
-      <MinimalTopBar
-        activePage={activePage}
-        zoom={viewport.scale}
-        zoomLocked={zoomLocked}
-        theme={prefs.theme}
-        manualShapeType={manualShapeType}
-        polygonConfig={polygonConfig}
-        shapeFillPattern={shapeFillPattern}
-        isShapeToolActive={activeTool === 'shape'}
-        onGoHome={handleGoHome}
-        onTogglePagesDrawer={() => setPagesDrawerOpen((v) => !v)}
-        onRenamePageTitle={(title) => {
-          if (!activePage) return;
-          setPages((prev) =>
-            prev.map((p) => (p.id === activePage.id ? { ...p, title, updatedAt: Date.now() } : p))
-          );
-        }}
-        onUpdatePaper={handleUpdatePaper}
-        snapToGrid={snapToGrid}
-        onToggleSnapToGrid={() => {
-          setSnapToGrid((prev) => {
-            const next = !prev;
-            try {
-              localStorage.setItem('wboard_snap_to_grid', String(next));
-            } catch {
-              // ignore storage errors
+      {/* SLIM CONCEPTS-INSPIRED TOP BAR (Current Layout Mode) */}
+      {prefs.boardLayout === 'current' && (
+        <MinimalTopBar
+          activePage={activePage}
+          zoom={viewport.scale}
+          zoomLocked={zoomLocked}
+          theme={prefs.theme}
+          manualShapeType={manualShapeType}
+          polygonConfig={polygonConfig}
+          shapeFillPattern={shapeFillPattern}
+          isShapeToolActive={activeTool === 'shape'}
+          onGoHome={handleGoHome}
+          onTogglePagesDrawer={() => setPagesDrawerOpen((v) => !v)}
+          onRenamePageTitle={(title) => {
+            if (!activePage) return;
+            setPages((prev) =>
+              prev.map((p) => (p.id === activePage.id ? { ...p, title, updatedAt: Date.now() } : p))
+            );
+          }}
+          onUpdatePaper={handleUpdatePaper}
+          snapToGrid={snapToGrid}
+          onToggleSnapToGrid={() => {
+            setSnapToGrid((prev) => {
+              const next = !prev;
+              try {
+                localStorage.setItem('wboard_snap_to_grid', String(next));
+              } catch {
+                // ignore storage errors
+              }
+              notify(next ? 'Snap to Grid enabled' : 'Snap to Grid off');
+              return next;
+            });
+          }}
+          onSelectManualShape={(shape) => {
+            setManualShapeType(shape);
+            handleSelectTool('shape');
+          }}
+          onUpdatePolygonConfig={(next) => {
+            setPolygonConfig(next);
+            setManualShapeType('polygon');
+            handleSelectTool('shape');
+          }}
+          onChangeShapeFillPattern={setShapeFillPattern}
+          onTriggerImageUpload={() => fileInputRef.current?.click()}
+          onSelectZoom={(nextScale) => {
+            if (zoomLocked) {
+              notify('Zoom is locked');
+              return;
             }
-            notify(next ? 'Snap to Grid enabled' : 'Snap to Grid off');
-            return next;
-          });
-        }}
-        onSelectManualShape={(shape) => {
-          setManualShapeType(shape);
-          handleSelectTool('shape');
-        }}
-        onUpdatePolygonConfig={(next) => {
-          setPolygonConfig(next);
-          setManualShapeType('polygon');
-          handleSelectTool('shape');
-        }}
-        onChangeShapeFillPattern={setShapeFillPattern}
-        onTriggerImageUpload={() => fileInputRef.current?.click()}
-        onSelectZoom={(nextScale) => {
-          if (zoomLocked) {
-            notify('Zoom is locked');
-            return;
-          }
-          const clamped = Math.max(0.15, Math.min(5, nextScale));
-          setViewport((vp) => {
-            const cx = window.innerWidth / 2;
-            const cy = Math.max(200, (window.innerHeight - 40) / 2);
-            const worldX = (cx - vp.x) / vp.scale;
-            const worldY = (cy - vp.y) / vp.scale;
-            return {
-              scale: clamped,
-              x: cx - worldX * clamped,
-              y: cy - worldY * clamped,
-            };
-          });
-        }}
-        onZoomReset={() => {
-          if (zoomLocked) {
-            notify('Zoom is locked');
-            return;
-          }
-          setViewport((vp) => {
-            const cx = window.innerWidth / 2;
-            const cy = Math.max(200, (window.innerHeight - 40) / 2);
-            const worldX = (cx - vp.x) / vp.scale;
-            const worldY = (cy - vp.y) / vp.scale;
-            return {
-              scale: 1,
-              x: cx - worldX,
-              y: cy - worldY,
-            };
-          });
-        }}
-        onToggleZoomLock={() => {
-          setZoomLocked((prev) => {
-            const next = !prev;
-            notify(next ? 'Page zoom locked' : 'Page zoom unlocked');
-            return next;
-          });
-        }}
-        onFitToContent={fitToContent}
-        onCreatePage={() => handleCreatePage()}
-        onOpenExport={() => setOpenModal('export')}
-        onOpenDrawingSettings={() => setOpenModal('drawing')}
-        onOpenShortcuts={() => setOpenModal('shortcuts')}
-        onToggleFullscreen={handleToggleFullscreen}
-        shapeDebugMode={shapeDebugMode}
-        onToggleShapeDebugMode={() => {
-          setShapeDebugMode((prev) => {
-            const next = !prev;
-            notify(next ? 'Shape Recognition Debug Mode enabled' : 'Shape Recognition Debug Mode off');
-            return next;
-          });
-        }}
-        hasUpdateAvailable={updateStatus === 'update-available'}
-        updateVersionLabel={updateResult?.latest?.version}
-        onOpenUpdates={handleOpenUpdatesFromSettings}
-      />
+            const clamped = Math.max(0.15, Math.min(5, nextScale));
+            setViewport((vp) => {
+              const cx = window.innerWidth / 2;
+              const cy = Math.max(200, (window.innerHeight - 40) / 2);
+              const worldX = (cx - vp.x) / vp.scale;
+              const worldY = (cy - vp.y) / vp.scale;
+              return {
+                scale: clamped,
+                x: cx - worldX * clamped,
+                y: cy - worldY * clamped,
+              };
+            });
+          }}
+          onZoomReset={() => {
+            if (zoomLocked) {
+              notify('Zoom is locked');
+              return;
+            }
+            setViewport((vp) => {
+              const cx = window.innerWidth / 2;
+              const cy = Math.max(200, (window.innerHeight - 40) / 2);
+              const worldX = (cx - vp.x) / vp.scale;
+              const worldY = (cy - vp.y) / vp.scale;
+              return {
+                scale: 1,
+                x: cx - worldX,
+                y: cy - worldY,
+              };
+            });
+          }}
+          onToggleZoomLock={() => {
+            setZoomLocked((prev) => {
+              const next = !prev;
+              notify(next ? 'Page zoom locked' : 'Page zoom unlocked');
+              return next;
+            });
+          }}
+          onFitToContent={fitToContent}
+          onCreatePage={() => handleCreatePage()}
+          onOpenExport={() => setOpenModal('export')}
+          onOpenDrawingSettings={() => setOpenModal('drawing')}
+          onOpenShortcuts={() => setOpenModal('shortcuts')}
+          onToggleFullscreen={handleToggleFullscreen}
+          hasUpdateAvailable={updateStatus === 'update-available'}
+          updateVersionLabel={updateResult?.latest?.version}
+          onOpenUpdates={handleOpenUpdatesFromSettings}
+        />
+      )}
 
       {/* FULL-BLEED INFINITE SKETCHPAD CANVAS + FLOATING TOP-RIGHT RADIAL TOOL & COLOR WHEEL */}
       <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden">
@@ -2308,7 +2449,7 @@ export default function App() {
               color={color}
               size={size}
               opacity={opacity}
-              smoothness={prefs.drawing.smoothness}
+              smoothness={activeToolSmoothness}
               pressureSensitivityEnabled={prefs.drawing.pressureSensitivityEnabled}
               pressureCurve={prefs.drawing.pressureCurve}
               renderingMode={prefs.drawing.renderingMode}
@@ -2330,9 +2471,8 @@ export default function App() {
               onDropImageFiles={insertImagesAt}
               onNotify={notify}
               shapeConfig={shapeConfig}
-              shapeDebugMode={shapeDebugMode}
-              debugOverlayData={lastShapeDebug}
-              onShapeAnalysis={setLastShapeDebug}
+              shapeDebugMode={false}
+              debugOverlayData={null}
               onShapeConverted={handleShapeConverted}
             />
 
@@ -2441,106 +2581,227 @@ export default function App() {
               onDelete={deleteSelection}
             />
 
-            {/* TOP-RIGHT CONCEPTS-STYLE COMBINED PEN & RADIAL COLOR WHEEL */}
-            <RadialToolWheel
-              activeTool={activeTool}
-              penStrokeStyle={penStrokeStyle}
-              activePresetId={activePresetId}
-              penPresets={prefs.penPresets}
-              color={color}
-              size={size}
-              toolWidths={toolWidths}
-              opacity={opacity}
-              smoothness={prefs.drawing.smoothness}
-              pencilTextured={pencilTextured}
-              eraserSize={eraserSize}
-              laserDurationMs={prefs.laserDurationMs}
-              laserBlink={Boolean(prefs.laserBlink)}
-              preferredEraserTool={prefs.preferredEraserTool}
-              canUndo={activePageId ? historyRef.current.canUndo(activePageId) : false}
-              canRedo={activePageId ? historyRef.current.canRedo(activePageId) : false}
-              recentColors={prefs.recentColors}
-              favoriteColors={prefs.favoriteColors}
-              customColors={prefs.customColors}
-              onSelectTool={handleSelectTool}
-              onChangePenStrokeStyle={setPenStrokeStyle}
-              onSelectPreset={handleSelectPreset}
-              onChangeColor={handleChangeColor}
-              onChangeSize={handleChangeSize}
-              onChangeOpacity={handleChangeOpacity}
-              onChangeSmoothness={(v) => {
-                setPrefs((prev) => ({
-                  ...prev,
-                  drawing: { ...prev.drawing, smoothness: Math.max(0, Math.min(100, Math.round(v))) },
-                }));
-              }}
-              onChangeLaserDurationMs={(ms) => {
-                setPrefs((prev) => ({
-                  ...prev,
-                  laserDurationMs: Math.max(500, Math.min(5000, Math.round(ms))),
-                }));
-              }}
-              onChangeLaserBlink={(blink) => {
-                setPrefs((prev) => ({
-                  ...prev,
-                  laserBlink: blink,
-                }));
-              }}
-              onOpenDrawingSettings={() => setOpenModal('drawing')}
-              onChangePencilTextured={setPencilTextured}
-              onChangeEraserSize={setEraserSize}
-              onToggleFavoriteColor={(hex) =>
-                setPrefs((prev) => {
-                  const exists = prev.favoriteColors.some((c) => c.toUpperCase() === hex.toUpperCase());
-                  return {
+            {/* BOARD TOOLBAR & SETTINGS CHROME (Current Radial Wheel OR New Bottom Dock) */}
+            {prefs.boardLayout === 'current' ? (
+              <RadialToolWheel
+                activeTool={activeTool}
+                penStrokeStyle={penStrokeStyle}
+                activePresetId={activePresetId}
+                penPresets={prefs.penPresets}
+                color={color}
+                size={size}
+                toolWidths={toolWidths}
+                opacity={opacity}
+                smoothness={activeToolSmoothness}
+                pencilTextured={pencilTextured}
+                eraserSize={eraserSize}
+                laserDurationMs={prefs.laserDurationMs}
+                laserBlink={Boolean(prefs.laserBlink)}
+                preferredEraserTool={prefs.preferredEraserTool}
+                canUndo={activePageId ? historyRef.current.canUndo(activePageId) : false}
+                canRedo={activePageId ? historyRef.current.canRedo(activePageId) : false}
+                recentColors={prefs.recentColors}
+                favoriteColors={prefs.favoriteColors}
+                customColors={prefs.customColors}
+                onSelectTool={handleSelectTool}
+                onChangePenStrokeStyle={setPenStrokeStyle}
+                onSelectPreset={handleSelectPreset}
+                onChangeColor={handleChangeColor}
+                onChangeSize={handleChangeSize}
+                onChangeOpacity={handleChangeOpacity}
+                onChangeSmoothness={handleChangeToolSmoothness}
+                onChangeLaserDurationMs={(ms) => {
+                  setPrefs((prev) => ({
                     ...prev,
-                    favoriteColors: exists
-                      ? prev.favoriteColors.filter((c) => c.toUpperCase() !== hex.toUpperCase())
-                      : [hex, ...prev.favoriteColors].slice(0, 16),
+                    laserDurationMs: Math.max(500, Math.min(5000, Math.round(ms))),
+                  }));
+                }}
+                onChangeLaserBlink={(blink) => {
+                  setPrefs((prev) => ({
+                    ...prev,
+                    laserBlink: blink,
+                  }));
+                }}
+                onOpenDrawingSettings={() => setOpenModal('drawing')}
+                onChangePencilTextured={setPencilTextured}
+                onChangeEraserSize={setEraserSize}
+                onToggleFavoriteColor={(hex) =>
+                  setPrefs((prev) => {
+                    const exists = prev.favoriteColors.some((c) => c.toUpperCase() === hex.toUpperCase());
+                    return {
+                      ...prev,
+                      favoriteColors: exists
+                        ? prev.favoriteColors.filter((c) => c.toUpperCase() !== hex.toUpperCase())
+                        : [hex, ...prev.favoriteColors].slice(0, 16),
+                    };
+                  })
+                }
+                onAddCustomColor={(hex) =>
+                  setPrefs((prev) => ({
+                    ...prev,
+                    customColors: [
+                      hex,
+                      ...prev.customColors.filter((c) => c.toUpperCase() !== hex.toUpperCase()),
+                    ].slice(0, 16),
+                  }))
+                }
+                onSavePreset={(name) => {
+                  const tool = (['pen', 'pencil', 'fountain', 'brush', 'highlighter', 'laser'] as string[]).includes(
+                    activeTool
+                  )
+                    ? (activeTool as PenPreset['tool'])
+                    : 'pen';
+                  const newPreset: PenPreset = {
+                    id: makeId('preset'),
+                    name,
+                    tool,
+                    color,
+                    size,
+                    opacity,
+                    pressureSensitivity: prefs.drawing.pressureSensitivityEnabled ? 1 : 0,
+                    textured: tool === 'pencil' ? pencilTextured : undefined,
+                    pinned: true,
                   };
-                })
-              }
-              onAddCustomColor={(hex) =>
-                setPrefs((prev) => ({
-                  ...prev,
-                  customColors: [
-                    hex,
-                    ...prev.customColors.filter((c) => c.toUpperCase() !== hex.toUpperCase()),
-                  ].slice(0, 16),
-                }))
-              }
-              onSavePreset={(name) => {
-                const tool = (['pen', 'pencil', 'fountain', 'brush', 'highlighter', 'laser'] as string[]).includes(
-                  activeTool
-                )
-                  ? (activeTool as PenPreset['tool'])
-                  : 'pen';
-                const newPreset: PenPreset = {
-                  id: makeId('preset'),
-                  name,
-                  tool,
-                  color,
-                  size,
-                  opacity,
-                  pressureSensitivity: prefs.drawing.pressureSensitivityEnabled ? 1 : 0,
-                  textured: tool === 'pencil' ? pencilTextured : undefined,
-                  pinned: true,
-                };
-                setPrefs((prev) => ({ ...prev, penPresets: [newPreset, ...prev.penPresets] }));
-                setActivePresetId(newPreset.id);
-                notify(`Saved preset "${name}"`);
-              }}
-              onUndo={handleUndo}
-              onRedo={handleRedo}
-            />
-            {/* Optional Developer Shape Recognition Debug Panel */}
-            {shapeDebugMode && (
-              <ShapeDebugPanel
-                debug={lastShapeDebug}
-                config={shapeConfig}
-                onChangeConfig={setShapeConfig}
-                onClearDebug={() => setLastShapeDebug(null)}
-                onClose={() => setShapeDebugMode(false)}
+                  setPrefs((prev) => ({ ...prev, penPresets: [newPreset, ...prev.penPresets] }));
+                  setActivePresetId(newPreset.id);
+                  notify(`Saved preset "${name}"`);
+                }}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+              />
+            ) : (
+              <ModernBoardChrome
+                activePage={activePage}
+                activeTool={activeTool}
+                penStrokeStyle={penStrokeStyle}
+                color={color}
+                size={size}
+                opacity={opacity}
+                smoothness={activeToolSmoothness}
+                pencilTextured={pencilTextured}
+                eraserSize={eraserSize}
+                laserDurationMs={prefs.laserDurationMs}
+                laserBlink={Boolean(prefs.laserBlink)}
+                preferredEraserTool={prefs.preferredEraserTool}
+                canUndo={activePageId ? historyRef.current.canUndo(activePageId) : false}
+                canRedo={activePageId ? historyRef.current.canRedo(activePageId) : false}
+                recentColors={prefs.recentColors}
+                favoriteColors={prefs.favoriteColors}
+                zoom={viewport.scale}
+                zoomLocked={zoomLocked}
+                theme={prefs.theme}
+                manualShapeType={manualShapeType}
+                polygonConfig={polygonConfig}
+                shapeFillPattern={shapeFillPattern}
+                snapToGrid={snapToGrid}
+                hasUpdateAvailable={updateStatus === 'update-available'}
+                updateVersionLabel={updateResult?.latest?.version}
+                onTogglePagesDrawer={() => setPagesDrawerOpen((v) => !v)}
+                onSelectTool={handleSelectTool}
+                onChangePenStrokeStyle={setPenStrokeStyle}
+                onChangeColor={handleChangeColor}
+                onChangeSize={handleChangeSize}
+                onChangeOpacity={handleChangeOpacity}
+                onChangeSmoothness={handleChangeToolSmoothness}
+                onChangeLaserDurationMs={(ms) => {
+                  setPrefs((prev) => ({
+                    ...prev,
+                    laserDurationMs: Math.max(500, Math.min(5000, Math.round(ms))),
+                  }));
+                }}
+                onChangeLaserBlink={(blink) => {
+                  setPrefs((prev) => ({
+                    ...prev,
+                    laserBlink: blink,
+                  }));
+                }}
+                onChangePencilTextured={setPencilTextured}
+                onChangeEraserSize={setEraserSize}
+                onToggleFavoriteColor={(hex) =>
+                  setPrefs((prev) => {
+                    const exists = prev.favoriteColors.some((c) => c.toUpperCase() === hex.toUpperCase());
+                    return {
+                      ...prev,
+                      favoriteColors: exists
+                        ? prev.favoriteColors.filter((c) => c.toUpperCase() !== hex.toUpperCase())
+                        : [hex, ...prev.favoriteColors].slice(0, 16),
+                    };
+                  })
+                }
+                onUpdatePaper={handleUpdatePaper}
+                onToggleSnapToGrid={() => {
+                  setSnapToGrid((prev) => {
+                    const next = !prev;
+                    try {
+                      localStorage.setItem('wboard_snap_to_grid', String(next));
+                    } catch {
+                      // ignore storage errors
+                    }
+                    notify(next ? 'Snap to Grid enabled' : 'Snap to Grid off');
+                    return next;
+                  });
+                }}
+                onSelectManualShape={(shape) => {
+                  setManualShapeType(shape);
+                  handleSelectTool('shape');
+                }}
+                onUpdatePolygonConfig={(next) => {
+                  setPolygonConfig(next);
+                  setManualShapeType('polygon');
+                  handleSelectTool('shape');
+                }}
+                onChangeShapeFillPattern={setShapeFillPattern}
+                onTriggerImageUpload={() => fileInputRef.current?.click()}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onSelectZoom={(nextScale) => {
+                  if (zoomLocked) {
+                    notify('Zoom is locked');
+                    return;
+                  }
+                  const clamped = Math.max(0.15, Math.min(5, nextScale));
+                  setViewport((vp) => {
+                    const cx = window.innerWidth / 2;
+                    const cy = Math.max(200, window.innerHeight / 2);
+                    const worldX = (cx - vp.x) / vp.scale;
+                    const worldY = (cy - vp.y) / vp.scale;
+                    return {
+                      scale: clamped,
+                      x: cx - worldX * clamped,
+                      y: cy - worldY * clamped,
+                    };
+                  });
+                }}
+                onZoomReset={() => {
+                  if (zoomLocked) {
+                    notify('Zoom is locked');
+                    return;
+                  }
+                  setViewport((vp) => {
+                    const cx = window.innerWidth / 2;
+                    const cy = Math.max(200, window.innerHeight / 2);
+                    const worldX = (cx - vp.x) / vp.scale;
+                    const worldY = (cy - vp.y) / vp.scale;
+                    return {
+                      scale: 1,
+                      x: cx - worldX,
+                      y: cy - worldY,
+                    };
+                  });
+                }}
+                onToggleZoomLock={() => {
+                  setZoomLocked((prev) => {
+                    const next = !prev;
+                    notify(next ? 'Page zoom locked' : 'Page zoom unlocked');
+                    return next;
+                  });
+                }}
+                onFitToContent={fitToContent}
+                onOpenExport={() => setOpenModal('export')}
+                onOpenDrawingSettings={() => setOpenModal('drawing')}
+                onOpenShortcuts={() => setOpenModal('shortcuts')}
+                onToggleFullscreen={handleToggleFullscreen}
+                onOpenUpdates={handleOpenUpdatesFromSettings}
               />
             )}
           </>
@@ -2548,16 +2809,21 @@ export default function App() {
 
         {/* Quiet transient feedback toast */}
         {toast && (
-          <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-lg bg-th-accent text-th-accent-fg text-xs font-medium border border-th-border shadow-xl">
+          <div
+            className={`pointer-events-none absolute ${
+              prefs.boardLayout === 'new' ? 'bottom-20' : 'bottom-4'
+            } left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-lg bg-th-accent text-th-accent-fg text-xs font-medium border border-th-border shadow-xl`}
+          >
             {toast}
           </div>
         )}
       </main>
 
-      {/* HAMBURGER SLIDE-OVER DRAWER FOR NOTEBOOKS, SECTIONS & PAGES */}
+      {/* HAMBURGER SLIDE-OVER DRAWER FOR HOME, NOTEBOOKS, SECTIONS & PAGES */}
       <Sidebar
         open={pagesDrawerOpen}
         onClose={() => setPagesDrawerOpen(false)}
+        onGoHome={handleGoHome}
         workspaces={workspaces}
         activeWorkspaceId={activeWorkspaceId}
         notebooks={notebooks}
@@ -2771,7 +3037,15 @@ export default function App() {
             settings={prefs.drawing}
             activePage={activePage}
             theme={prefs.theme}
+            boardLayout={prefs.boardLayout}
             onSelectTheme={handleSelectTheme}
+            onChangeBoardLayout={(boardLayout) =>
+              setPrefs((prev) => {
+                const next: AppPreferences = { ...prev, boardLayout, updatedAt: Date.now() };
+                persistSettingsLocal(next, true);
+                return next;
+              })
+            }
             onUpdatePaper={handleUpdatePaper}
             onChange={handleUpdateDrawingSettings}
             onRestoreDefaults={() => {

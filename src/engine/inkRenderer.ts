@@ -345,6 +345,17 @@ interface CachedStrokePath {
 const strokePathCache =
   typeof WeakMap !== 'undefined' ? new WeakMap<StrokePoint[], CachedStrokePath>() : null;
 
+interface CachedPencilGrain {
+  processedLen: number;
+  size: number;
+  pressure: boolean;
+  firstX: number;
+  firstY: number;
+  buckets: [Path2D, Path2D, Path2D];
+}
+
+const pencilGrainCache = new WeakMap<StrokePoint[], CachedPencilGrain>();
+
 const dotPatternCache = new Map<string, HTMLCanvasElement>();
 
 function getDotTileCanvas(spacing: number, dotR: number, color: string): HTMLCanvasElement | null {
@@ -479,33 +490,93 @@ export function drawStroke(
     return;
   }
 
-  // Pencil with optional graphite texture
+  // Pencil with rock-steady world-anchored graphite grain, incrementally cached in 3 Path2D alpha buckets
   if (stroke.tool === 'pencil' && stroke.textured !== false) {
     ctx.fillStyle = stroke.color;
     const baseAlpha = overrideAlpha !== undefined ? overrideAlpha : stroke.opacity;
-    for (let i = 1; i < pts.length; i++) {
-      const p0 = pts[i - 1];
-      const p1 = pts[i];
-      const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-      const r = getPointRadius(stroke, i);
-      const steps = Math.max(1, Math.ceil(dist / Math.max(1.2, r * 0.55)));
-      for (let s = 0; s < steps; s++) {
-        const t = s / steps;
-        const cx = p0.x + (p1.x - p0.x) * t;
-        const cy = p0.y + (p1.y - p0.y) * t;
-        const grains = Math.max(3, Math.min(10, Math.ceil(r * 2.2)));
-        for (let g = 0; g < grains; g++) {
-          const seed = i * 97 + s * 31 + g * 13;
-          const angle = hashFloat(seed) * Math.PI * 2;
-          const rad = Math.sqrt(hashFloat(seed + 7)) * r;
-          const gx = cx + Math.cos(angle) * rad;
-          const gy = cy + Math.sin(angle) * rad;
-          const dotSize = 0.65 + hashFloat(seed + 19) * Math.min(1.6, r * 0.5);
-          ctx.globalAlpha = baseAlpha * (0.28 + 0.52 * hashFloat(seed + 41));
-          ctx.fillRect(gx, gy, dotSize, dotSize);
+    const bucketAlphas = [baseAlpha * 0.34, baseAlpha * 0.56, baseAlpha * 0.78];
+
+    const appendPencilSegments = (
+      startIdx: number,
+      endIdx: number,
+      buckets: [Path2D, Path2D, Path2D] | null
+    ) => {
+      for (let i = Math.max(1, startIdx); i < endIdx; i++) {
+        const p0 = pts[i - 1];
+        const p1 = pts[i];
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 0.05) continue;
+        const r = getPointRadius(stroke, i);
+        const stepSize = Math.max(1.25, r * 0.55);
+        const steps = Math.max(1, Math.ceil(dist / stepSize));
+        const grains = Math.max(3, Math.min(9, Math.ceil(r * 2.1)));
+        for (let s = 0; s < steps; s++) {
+          const t = s / steps;
+          const cx = p0.x + dx * t;
+          const cy = p0.y + dy * t;
+          // Anchor grain hash to quantized world paper coordinates so graphite never crawls or wriggles
+          const qx = Math.round(cx * 2);
+          const qy = Math.round(cy * 2);
+          const cellSeed = ((qx * 73856093) ^ (qy * 19349663)) >>> 0;
+          for (let g = 0; g < grains; g++) {
+            const seed = (cellSeed + g * 83492791) >>> 0;
+            const angle = hashFloat(seed) * Math.PI * 2;
+            const rad = Math.sqrt(hashFloat(seed + 7)) * r;
+            const gx = cx + Math.cos(angle) * rad;
+            const gy = cy + Math.sin(angle) * rad;
+            const dotSize = 0.68 + hashFloat(seed + 19) * Math.min(1.55, r * 0.48);
+            const alphaPick = hashFloat(seed + 41);
+            const bucketIdx = alphaPick < 0.34 ? 0 : alphaPick < 0.68 ? 1 : 2;
+            if (buckets) {
+              buckets[bucketIdx].rect(gx, gy, dotSize, dotSize);
+            } else {
+              ctx.globalAlpha = bucketAlphas[bucketIdx];
+              ctx.fillRect(gx, gy, dotSize, dotSize);
+            }
+          }
         }
       }
+    };
+
+    if (typeof Path2D !== 'undefined') {
+      let cached = pencilGrainCache.get(pts);
+      const canAppend =
+        cached &&
+        cached.size === stroke.size &&
+        cached.pressure === isStrokePressureActive(stroke) &&
+        cached.processedLen <= pts.length &&
+        cached.firstX === pts[0].x &&
+        cached.firstY === pts[0].y;
+
+      if (!canAppend) {
+        const buckets: [Path2D, Path2D, Path2D] = [new Path2D(), new Path2D(), new Path2D()];
+        appendPencilSegments(1, pts.length, buckets);
+        cached = {
+          processedLen: pts.length,
+          size: stroke.size,
+          pressure: isStrokePressureActive(stroke),
+          firstX: pts[0].x,
+          firstY: pts[0].y,
+          buckets,
+        };
+        pencilGrainCache.set(pts, cached);
+      } else if (cached && cached.processedLen < pts.length) {
+        appendPencilSegments(cached.processedLen, pts.length, cached.buckets);
+        cached.processedLen = pts.length;
+      }
+
+      if (cached) {
+        for (let b = 0; b < 3; b++) {
+          ctx.globalAlpha = bucketAlphas[b];
+          ctx.fill(cached.buckets[b]);
+        }
+      }
+    } else {
+      appendPencilSegments(1, pts.length, null);
     }
+
     ctx.restore();
     return;
   }
@@ -1362,9 +1433,10 @@ export function drawLaserTrail(
   let blinkAlpha = 1;
   let blinkBoost = 1;
   if (shouldBlink) {
-    const wave = 0.5 + 0.5 * Math.cos((now - firstPt.t) * 0.0175);
-    blinkAlpha = 0.14 + 0.86 * Math.pow(wave, 1.35);
-    blinkBoost = 0.85 + 0.4 * wave;
+    // Slower, smoother pulse (~1.2s cycle)
+    const wave = 0.5 + 0.5 * Math.cos((now - firstPt.t) * 0.0052);
+    blinkAlpha = 0.2 + 0.8 * Math.pow(wave, 1.25);
+    blinkBoost = 0.85 + 0.35 * wave;
   }
 
   const finalAlpha = Math.max(0, Math.min(1, fadeAlpha * blinkAlpha));
@@ -1396,40 +1468,33 @@ export function drawLaserTrail(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Single-point glowing laser dot (symmetric circle with outer bloom + core)
+  // Single-point solid glowing laser dot (solid color core + outer bloom, no white center)
   if (deduped.length < 2) {
     const r = strokeW * 0.5;
     // Outer soft halo
-    ctx.globalAlpha = finalAlpha * 0.28;
+    ctx.globalAlpha = finalAlpha * 0.26;
     ctx.fillStyle = laserColor;
     ctx.shadowColor = laserColor;
-    ctx.shadowBlur = Math.max(8, strokeW * 2.1 * blinkBoost);
+    ctx.shadowBlur = Math.max(8, strokeW * 2.0 * blinkBoost);
     ctx.beginPath();
     ctx.arc(headPt.x, headPt.y, r * 1.45, 0, Math.PI * 2);
     ctx.fill();
 
-    // Main saturated body
-    ctx.globalAlpha = finalAlpha * 0.96;
-    ctx.shadowBlur = Math.max(4, strokeW * 0.85 * blinkBoost);
+    // Solid saturated core
+    ctx.globalAlpha = finalAlpha;
+    ctx.shadowBlur = Math.max(4, strokeW * 0.8 * blinkBoost);
     ctx.beginPath();
     ctx.arc(headPt.x, headPt.y, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Bright incandescent white core
-    ctx.globalAlpha = finalAlpha * 0.9;
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(headPt.x, headPt.y, Math.max(0.9, r * 0.42), 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
     return;
   }
 
-  // Two light spatial smoothing passes on interior vertices for a silky fluid curve
+  // Respect per-tool smoothness: at 0% draw raw points directly; otherwise add subtle quadratic fairing
   let pts = deduped.map((p) => ({ x: p.x, y: p.y }));
-  for (let pass = 0; pass < 2 && pts.length >= 3; pass++) {
+  const smoothPasses = trail.smoothness === 0 ? 0 : 1;
+  for (let pass = 0; pass < smoothPasses && pts.length >= 3; pass++) {
     const smoothed = [pts[0]];
     for (let i = 1; i < pts.length - 1; i++) {
       smoothed.push({
@@ -1459,27 +1524,18 @@ export function drawLaserTrail(
   // Layer 1: Wide outer atmospheric glow halo
   ctx.globalAlpha = finalAlpha * 0.24;
   ctx.strokeStyle = laserColor;
-  ctx.lineWidth = strokeW * 2.15;
+  ctx.lineWidth = strokeW * 2.05;
   ctx.shadowColor = laserColor;
-  ctx.shadowBlur = Math.max(9, strokeW * 2.2 * blinkBoost);
+  ctx.shadowBlur = Math.max(9, strokeW * 2.1 * blinkBoost);
   traceSmoothBeam();
   ctx.stroke();
 
-  // Layer 2: Crisp saturated laser beam body (symmetric round caps at both ends)
-  ctx.globalAlpha = finalAlpha * 0.96;
+  // Layer 2: Solid saturated laser beam body (no white core)
+  ctx.globalAlpha = finalAlpha;
   ctx.strokeStyle = laserColor;
   ctx.lineWidth = strokeW;
   ctx.shadowColor = laserColor;
-  ctx.shadowBlur = Math.max(4, strokeW * 0.9 * blinkBoost);
-  traceSmoothBeam();
-  ctx.stroke();
-
-  // Layer 3: Bright white-hot incandescent center filament
-  ctx.globalAlpha = finalAlpha * 0.9;
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = Math.max(1.15, strokeW * 0.36);
-  ctx.shadowColor = '#FFFFFF';
-  ctx.shadowBlur = Math.max(1.5, strokeW * 0.25);
+  ctx.shadowBlur = Math.max(3, strokeW * 0.75 * blinkBoost);
   traceSmoothBeam();
   ctx.stroke();
 

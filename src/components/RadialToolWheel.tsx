@@ -446,8 +446,9 @@ const EditablePxValue: React.FC<{
   min: number;
   max: number;
   decimals?: number;
+  unit?: string;
   onCommit: (next: number) => void;
-}> = ({ value, min, max, decimals = 1, onCommit }) => {
+}> = ({ value, min, max, decimals = 1, unit = 'px', onCommit }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
 
@@ -479,9 +480,9 @@ const EditablePxValue: React.FC<{
             if (e.key === 'Escape') setEditing(false);
           }}
           className="w-14 px-1.5 py-0.5 text-right rounded bg-th-surface-2 border border-th-accent font-sans tabular-nums text-[11px] font-semibold text-th-fg outline-none"
-          aria-label="Enter exact pixel width"
+          aria-label={`Enter exact ${unit} value`}
         />
-        <span className="font-sans text-[10px] text-th-muted">px</span>
+        <span className="font-sans text-[10px] text-th-muted">{unit}</span>
       </span>
     );
   }
@@ -493,10 +494,11 @@ const EditablePxValue: React.FC<{
         setDraft(decimals > 0 ? value.toFixed(decimals) : String(Math.round(value)));
         setEditing(true);
       }}
-      title="Click to type exact px width"
+      title={`Click to type exact ${unit} value`}
       className="px-1.5 py-0.5 -mr-1 rounded font-sans tabular-nums font-semibold text-th-fg hover:bg-th-accent/15 hover:text-th-accent border border-transparent hover:border-th-accent/40 transition-colors cursor-text"
     >
-      {decimals > 0 ? value.toFixed(decimals) : Math.round(value)} px
+      {decimals > 0 ? value.toFixed(decimals) : Math.round(value)}
+      {unit === '%' ? '%' : ` ${unit}`}
     </button>
   );
 };
@@ -578,8 +580,8 @@ const WidthStrokePreview: React.FC<{
                   d={pathD}
                   fill="none"
                   stroke={laserStrokeColor}
-                  strokeOpacity={0.34}
-                  strokeWidth={beamW * 2.6}
+                  strokeOpacity={0.28}
+                  strokeWidth={beamW * 2.2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   style={{ filter: `drop-shadow(0 0 ${Math.max(4, beamW * 1.1)}px ${laserStrokeColor})` }}
@@ -588,20 +590,11 @@ const WidthStrokePreview: React.FC<{
                   d={pathD}
                   fill="none"
                   stroke={laserStrokeColor}
-                  strokeOpacity={0.96}
-                  strokeWidth={beamW * 1.15}
+                  strokeOpacity={1}
+                  strokeWidth={beamW}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  style={{ filter: `drop-shadow(0 0 ${Math.max(2.5, beamW * 0.7)}px ${laserStrokeColor})` }}
-                />
-                <path
-                  d={pathD}
-                  fill="none"
-                  stroke="#FFFFFF"
-                  strokeOpacity={0.94}
-                  strokeWidth={Math.max(1.2, beamW * 0.44)}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                  style={{ filter: `drop-shadow(0 0 ${Math.max(2, beamW * 0.6)}px ${laserStrokeColor})` }}
                 />
               </g>
             );
@@ -1312,9 +1305,14 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                   <span className="font-display font-semibold text-th-fg">
                     Smoothness
                   </span>
-                  <span className="font-sans tabular-nums font-semibold text-th-accent">
-                    {smoothness}%
-                  </span>
+                  <EditablePxValue
+                    value={smoothness}
+                    min={0}
+                    max={100}
+                    decimals={0}
+                    unit="%"
+                    onCommit={onChangeSmoothness}
+                  />
                 </div>
                 <input
                   type="range"
@@ -1513,6 +1511,29 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                       </div>
                     </div>
 
+                    <div className="space-y-1 pt-1 border-t border-th-border/70">
+                      <div className="flex items-center justify-between text-th-muted">
+                        <span>Smoothness</span>
+                        <EditablePxValue
+                          value={smoothness}
+                          min={0}
+                          max={100}
+                          decimals={0}
+                          unit="%"
+                          onCommit={onChangeSmoothness}
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={smoothness}
+                        onChange={(e) => onChangeSmoothness(Number(e.target.value))}
+                        className="w-full accent-th-accent"
+                      />
+                    </div>
+
                     <div className="flex items-center justify-between pt-2 border-t border-th-border/70">
                       <span className="font-medium text-th-fg">Blinking Laser</span>
                       <button
@@ -1642,9 +1663,16 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex justify-between text-th-muted">
+                      <div className="flex items-center justify-between text-th-muted">
                         <span>Smoothness</span>
-                        <span className="font-sans tabular-nums font-medium text-th-fg">{smoothness}%</span>
+                        <EditablePxValue
+                          value={smoothness}
+                          min={0}
+                          max={100}
+                          decimals={0}
+                          unit="%"
+                          onCommit={onChangeSmoothness}
+                        />
                       </div>
                       <input
                         type="range"
@@ -1721,20 +1749,12 @@ export const RadialToolWheel: React.FC<RadialToolWheelProps> = React.memo(({
                 key={slot.id}
                 className="cursor-pointer group"
                 onClick={() => {
-                  if (isPenSlot || isLaserSlot) {
-                    const targetTool = isPenSlot ? 'pen' : 'laser';
-                    if (!isActive) {
-                      onSelectTool(targetTool);
-                      setActivePopover('all');
-                    } else {
-                      setActivePopover((v) => (v === 'all' ? null : 'all'));
-                    }
-                    return;
-                  }
+                  const targetTool = isPenSlot ? 'pen' : isLaserSlot ? 'laser' : slot.tool;
                   if (isActive) {
                     setActivePopover((v) => (v === 'all' ? null : 'all'));
                   } else {
-                    onSelectTool(slot.tool);
+                    onSelectTool(targetTool);
+                    setActivePopover(null);
                   }
                 }}
               >

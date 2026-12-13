@@ -113,6 +113,25 @@ export const THEME_DEFINITIONS: ThemeDefinition[] = [
       hardShadow: true,
     },
   },
+  {
+    id: 'sunbeam',
+    ariaLabel: 'Amber orange and warm cream studio theme',
+    isDark: false,
+    defaultCanvasBg: '#FFF8CE',
+    defaultInkColor: '#111111',
+    canvasSwatches: ['#FFF8CE', '#FFFFFF', '#FFF3B0', '#1A1A1A', '#111111'],
+    preview: {
+      header: '#FF9E00',
+      sidebar: '#FFF3B0',
+      canvas: '#FFF8CE',
+      card: '#FFFFFF',
+      border: '#000000',
+      primary: '#FF9E00',
+      secondary: '#000000',
+      swatches: ['#FFF8CE', '#FF9E00', '#FFFFFF', '#000000'],
+      hardShadow: true,
+    },
+  },
 ];
 
 export const VALID_THEME_MODES: ThemeMode[] = THEME_DEFINITIONS.map((t) => t.id);
@@ -147,4 +166,5 @@ export const ALL_DEFAULT_CANVAS_BGS = new Set([
   '#F4F6F9',
   '#F4F0E2',
   '#FAF6E6',
+  '#FFF8CE',
 ]);

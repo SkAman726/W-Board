@@ -34,7 +34,7 @@ interface HomeScreenProps {
   onOpenSettings?: () => void;
   onOpenPage: (pageId: string) => void;
   onCreateNote: (notebookId?: string) => void;
-  onCreateFolder: (name: string) => string | undefined;
+  onCreateFolder: (name: string, parentId?: string) => string | undefined;
   onRenameFolder: (notebookId: string, name: string) => void;
   onDeleteFolder: (notebookId: string) => void;
   onUpdateWorkspaceDescription: (desc: string) => void;
@@ -159,7 +159,7 @@ const NoteThumbnail: React.FC<{
         if (!tb.plainText.trim()) continue;
         ctx.save();
         ctx.fillStyle = tb.color || def.defaultInkColor;
-        ctx.font = `400 ${Math.max(12, tb.fontSize)}px "Nunito Sans", sans-serif`;
+        ctx.font = `400 ${Math.max(12, tb.fontSize)}px "PP Neue Machina", "Neue Machina", "Syne", sans-serif`;
         ctx.textBaseline = 'top';
         const lines = tb.plainText.split('\n').slice(0, 6);
         lines.forEach((line, idx) => {
@@ -209,7 +209,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [deviceOpen, setDeviceOpen] = useState(true);
   const [extrasOpen, setExtrasOpen] = useState(true);
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [creatingParentId, setCreatingParentId] = useState<string | undefined>(undefined);
   const [newFolderName, setNewFolderName] = useState('');
+  const [creatingInsideFolder, setCreatingInsideFolder] = useState(false);
+  const [insideFolderName, setInsideFolderName] = useState('');
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [newMenuOpen, setNewMenuOpen] = useState(false);
 
   const [editingDesc, setEditingDesc] = useState(false);
@@ -263,6 +267,63 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return map;
   }, [notebooks, activePages]);
 
+  const notebookById = useMemo(() => {
+    const m = new Map<string, Notebook>();
+    for (const nb of notebooks) m.set(nb.id, nb);
+    return m;
+  }, [notebooks]);
+
+  const childFoldersMap = useMemo(() => {
+    const map = new Map<string, Notebook[]>();
+    for (const nb of notebooks) {
+      const parentKey = nb.parentId && notebookById.has(nb.parentId) ? nb.parentId : '__root__';
+      const arr = map.get(parentKey) || [];
+      arr.push(nb);
+      map.set(parentKey, arr);
+    }
+    return map;
+  }, [notebooks, notebookById]);
+
+  const rootFolders = useMemo(() => childFoldersMap.get('__root__') || [], [childFoldersMap]);
+
+  const currentSubfolders = useMemo(() => {
+    if (nav.kind === 'folder' && selectedFolder) {
+      return childFoldersMap.get(selectedFolder.id) || [];
+    }
+    return [];
+  }, [nav, selectedFolder, childFoldersMap]);
+
+  const folderBreadcrumb = useMemo(() => {
+    if (nav.kind !== 'folder' || !selectedFolder) return [];
+    const trail: Notebook[] = [];
+    const seen = new Set<string>();
+    let cur: Notebook | undefined = selectedFolder;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      trail.unshift(cur);
+      cur = cur.parentId ? notebookById.get(cur.parentId) : undefined;
+    }
+    return trail;
+  }, [nav, selectedFolder, notebookById]);
+
+  const getFolderRecursivePages = useMemo(() => {
+    const cache = new Map<string, PageMeta[]>();
+    const collect = (nbId: string, visited = new Set<string>()): PageMeta[] => {
+      if (cache.has(nbId)) return cache.get(nbId)!;
+      if (visited.has(nbId)) return [];
+      visited.add(nbId);
+      const direct = folderPagesMap.get(nbId) || [];
+      const kids = childFoldersMap.get(nbId) || [];
+      const nested = kids.flatMap((c) => collect(c.id, visited));
+      const all = [...direct, ...nested].sort(
+        (a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)
+      );
+      cache.set(nbId, all);
+      return all;
+    };
+    return (nbId: string) => collect(nbId);
+  }, [folderPagesMap, childFoldersMap]);
+
   const displayedNotes = useMemo(() => {
     if (nav.kind === 'folder' && selectedFolder) {
       return folderPagesMap.get(selectedFolder.id) || [];
@@ -300,13 +361,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const commitNewFolder = () => {
     const trimmed = newFolderName.trim();
     if (trimmed) {
-      const createdId = onCreateFolder(trimmed);
+      const parentId = creatingParentId;
+      const createdId = onCreateFolder(trimmed, parentId);
       if (createdId) {
+        if (parentId) {
+          setExpandedFolders((prev) => ({ ...prev, [parentId]: true }));
+        }
         setNav({ kind: 'folder', notebookId: createdId });
       }
     }
     setNewFolderName('');
+    setCreatingParentId(undefined);
     setCreatingFolder(false);
+  };
+
+  const commitInsideFolder = () => {
+    const trimmed = insideFolderName.trim();
+    if (trimmed && nav.kind === 'folder' && selectedFolder) {
+      const createdId = onCreateFolder(trimmed, selectedFolder.id);
+      if (createdId) {
+        setExpandedFolders((prev) => ({ ...prev, [selectedFolder.id]: true }));
+      }
+    }
+    setInsideFolderName('');
+    setCreatingInsideFolder(false);
   };
 
   const commitDescription = () => {
@@ -406,89 +484,158 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             {deviceOpen && (
               <div className="space-y-1 pt-0.5">
-                {notebooks.map((nb) => {
-                  const nbPages = folderPagesMap.get(nb.id) || [];
-                  const coverPage = nbPages[0];
-                  const isActive = nav.kind === 'folder' && nav.notebookId === nb.id;
-                  const isRenaming = renamingFolderId === nb.id;
+                {(() => {
+                  const renderSidebarFolder = (nb: Notebook, depth: number): React.ReactNode => {
+                    const nbPages = getFolderRecursivePages(nb.id);
+                    const kids = childFoldersMap.get(nb.id) || [];
+                    const hasKids = kids.length > 0;
+                    const isExpanded = expandedFolders[nb.id] !== false;
+                    const coverPage = nbPages[0];
+                    const isActive = nav.kind === 'folder' && nav.notebookId === nb.id;
+                    const isRenaming = renamingFolderId === nb.id;
 
-                  return (
-                    <div
-                      key={nb.id}
-                      onClick={() => !isRenaming && setNav({ kind: 'folder', notebookId: nb.id })}
-                      className={`group flex items-center gap-2.5 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-th-accent-2 text-th-accent-2-fg font-semibold'
-                          : 'text-th-fg hover:bg-th-hover/70'
-                      }`}
-                    >
-                      <div className="w-8 h-6 rounded overflow-hidden shrink-0 border border-th-border bg-th-surface-2">
-                        <NoteThumbnail
-                          page={coverPage}
-                          content={coverPage ? contentsCache[coverPage.id] : undefined}
-                          width={64}
-                          height={48}
-                          theme={theme}
-                        />
-                      </div>
-
-                      {isRenaming ? (
-                        <input
-                          autoFocus
-                          value={folderNameDraft}
-                          onChange={(e) => setFolderNameDraft(e.target.value)}
-                          onClick={(e) => e.stopPropagation()}
-                          onBlur={() => {
-                            if (folderNameDraft.trim()) onRenameFolder(nb.id, folderNameDraft.trim());
-                            setRenamingFolderId(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              if (folderNameDraft.trim()) onRenameFolder(nb.id, folderNameDraft.trim());
-                              setRenamingFolderId(null);
-                            }
-                            if (e.key === 'Escape') setRenamingFolderId(null);
-                          }}
-                          className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-th-surface-2 border border-th-accent text-th-fg outline-none"
-                        />
-                      ) : (
-                        <span className="flex-1 text-xs font-medium truncate">{nb.name}</span>
-                      )}
-
-                      {!isRenaming && (
-                        <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            title="Rename folder"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setFolderNameDraft(nb.name);
-                              setRenamingFolderId(nb.id);
-                            }}
-                            className="p-1 rounded hover:bg-black/15 text-current opacity-75 hover:opacity-100"
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
-                          {notebooks.length > 1 && (
+                    return (
+                      <div key={nb.id} className="space-y-0.5">
+                        <div
+                          onClick={() => !isRenaming && setNav({ kind: 'folder', notebookId: nb.id })}
+                          style={{ paddingLeft: `${8 + Math.min(depth, 4) * 14}px` }}
+                          className={`group flex items-center gap-1.5 pr-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-th-accent-2 text-th-accent-2-fg font-semibold'
+                              : 'text-th-fg hover:bg-th-hover/70'
+                          }`}
+                        >
+                          {hasKids ? (
                             <button
                               type="button"
-                              title="Delete folder"
+                              aria-label={isExpanded ? 'Collapse folder' : 'Expand folder'}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onDeleteFolder(nb.id);
+                                setExpandedFolders((prev) => ({
+                                  ...prev,
+                                  [nb.id]: prev[nb.id] === false ? true : false,
+                                }));
                               }}
-                              className="p-1 rounded hover:bg-red-500/20 text-current opacity-75 hover:text-red-500 hover:opacity-100"
+                              className="p-0.5 rounded hover:bg-black/15 shrink-0"
                             >
-                              <Trash2 className="w-3 h-3" />
+                              {isExpanded ? (
+                                <ChevronDown className="w-3 h-3" />
+                              ) : (
+                                <ChevronRight className="w-3 h-3" />
+                              )}
                             </button>
+                          ) : (
+                            <span className="w-4 shrink-0" />
+                          )}
+
+                          <div className="w-7 h-5 rounded overflow-hidden shrink-0 border border-th-border bg-th-surface-2">
+                            <NoteThumbnail
+                              page={coverPage}
+                              content={coverPage ? contentsCache[coverPage.id] : undefined}
+                              width={56}
+                              height={40}
+                              theme={theme}
+                            />
+                          </div>
+
+                          {isRenaming ? (
+                            <input
+                              autoFocus
+                              value={folderNameDraft}
+                              onChange={(e) => setFolderNameDraft(e.target.value)}
+                              onClick={(e) => e.stopPropagation()}
+                              onBlur={() => {
+                                if (folderNameDraft.trim()) onRenameFolder(nb.id, folderNameDraft.trim());
+                                setRenamingFolderId(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  if (folderNameDraft.trim()) onRenameFolder(nb.id, folderNameDraft.trim());
+                                  setRenamingFolderId(null);
+                                }
+                                if (e.key === 'Escape') setRenamingFolderId(null);
+                              }}
+                              className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-th-surface-2 border border-th-accent text-th-fg outline-none"
+                            />
+                          ) : (
+                            <span className="flex-1 text-xs font-medium truncate">{nb.name}</span>
+                          )}
+
+                          {!isRenaming && (
+                            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                title="New subfolder"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedFolders((prev) => ({ ...prev, [nb.id]: true }));
+                                  setCreatingParentId(nb.id);
+                                  setCreatingFolder(true);
+                                  setNewFolderName('');
+                                }}
+                                className="p-1 rounded hover:bg-black/15 text-current opacity-75 hover:opacity-100"
+                              >
+                                <FolderPlus className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Rename folder"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setFolderNameDraft(nb.name);
+                                  setRenamingFolderId(nb.id);
+                                }}
+                                className="p-1 rounded hover:bg-black/15 text-current opacity-75 hover:opacity-100"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              {notebooks.length > 1 && (
+                                <button
+                                  type="button"
+                                  title="Delete folder"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteFolder(nb.id);
+                                  }}
+                                  className="p-1 rounded hover:bg-red-500/20 text-current opacity-75 hover:text-red-500 hover:opacity-100"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
 
-                {creatingFolder ? (
+                        {creatingFolder && creatingParentId === nb.id && (
+                          <div style={{ paddingLeft: `${22 + Math.min(depth + 1, 4) * 14}px` }} className="pr-2 py-1">
+                            <input
+                              autoFocus
+                              value={newFolderName}
+                              onChange={(e) => setNewFolderName(e.target.value)}
+                              placeholder="Subfolder name..."
+                              onBlur={commitNewFolder}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitNewFolder();
+                                if (e.key === 'Escape') {
+                                  setCreatingFolder(false);
+                                  setCreatingParentId(undefined);
+                                  setNewFolderName('');
+                                }
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-th-surface-2 border border-th-accent text-th-fg outline-none"
+                            />
+                          </div>
+                        )}
+
+                        {hasKids && isExpanded && kids.map((child) => renderSidebarFolder(child, depth + 1))}
+                      </div>
+                    );
+                  };
+
+                  return rootFolders.map((nb) => renderSidebarFolder(nb, 0));
+                })()}
+
+                {creatingFolder && !creatingParentId ? (
                   <div className="px-2 py-1">
                     <input
                       autoFocus
@@ -500,6 +647,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         if (e.key === 'Enter') commitNewFolder();
                         if (e.key === 'Escape') {
                           setCreatingFolder(false);
+                          setCreatingParentId(undefined);
                           setNewFolderName('');
                         }
                       }}
@@ -509,7 +657,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setCreatingFolder(true)}
+                    onClick={() => {
+                      setCreatingParentId(undefined);
+                      setCreatingFolder(true);
+                    }}
                     className="w-full px-2 py-2 rounded-lg flex items-center gap-2.5 text-xs text-th-fg-2 hover:text-th-fg hover:bg-th-hover/70 transition-colors italic font-normal"
                   >
                     <span className="w-8 h-6 rounded flex items-center justify-center bg-th-surface-2 border border-th-border/70">
@@ -584,32 +735,63 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* Main Gallery Area */}
         <main className="flex-1 relative overflow-y-auto px-8 lg:px-12 pt-8 pb-28">
           <div className="max-w-6xl space-y-8">
-            {/* Title, Editable Description, Quiet Date */}
+            {/* Title, Editable Description, Quiet Date + Nested Breadcrumbs */}
             <div className="space-y-2">
               {nav.kind === 'folder' && selectedFolder && (
-                <button
-                  type="button"
-                  onClick={() => setNav({ kind: 'all' })}
-                  className="text-xs font-normal text-th-muted hover:text-th-fg transition-colors"
-                >
-                  W Board /
-                </button>
+                <div className="flex items-center flex-wrap gap-1.5 text-xs font-normal text-th-muted">
+                  <button
+                    type="button"
+                    onClick={() => setNav({ kind: 'all' })}
+                    className="hover:text-th-fg transition-colors"
+                  >
+                    W Board
+                  </button>
+                  {folderBreadcrumb.slice(0, -1).map((crumb) => (
+                    <React.Fragment key={crumb.id}>
+                      <span aria-hidden="true">/</span>
+                      <button
+                        type="button"
+                        onClick={() => setNav({ kind: 'folder', notebookId: crumb.id })}
+                        className="hover:text-th-fg transition-colors"
+                      >
+                        {crumb.name}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                  <span aria-hidden="true">/</span>
+                </div>
               )}
 
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center justify-between gap-4 flex-wrap">
                 <h1 className="text-2xl font-semibold tracking-tight text-th-fg">
                   {headerTitle}
                 </h1>
 
-                {nav.kind === 'deleted' && deletedPages.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onEmptyTrash}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-500 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Empty Trash
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {nav.kind === 'folder' && selectedFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInsideFolderName('');
+                        setCreatingInsideFolder(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-th-surface-2 hover:bg-th-hover text-th-fg border border-th-border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 th-btn-pop"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5 text-th-accent" />
+                      <span>New Folder</span>
+                    </button>
+                  )}
+
+                  {nav.kind === 'deleted' && deletedPages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onEmptyTrash}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-500 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Empty Trash
+                    </button>
+                  )}
+                </div>
               </div>
 
               {canEditHeaderDescription ? (
@@ -649,25 +831,75 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               )}
             </div>
 
-            {/* Folder Collage Grid */}
-            {nav.kind === 'all' && (
+            {/* Inline Create Subfolder Bar when inside a folder */}
+            {nav.kind === 'folder' && selectedFolder && creatingInsideFolder && (
+              <div className="max-w-md flex items-center gap-2 p-2.5 rounded-xl bg-th-surface border border-th-border shadow-sm th-card">
+                <FolderPlus className="w-4 h-4 text-th-accent shrink-0 ml-1" />
+                <input
+                  autoFocus
+                  value={insideFolderName}
+                  onChange={(e) => setInsideFolderName(e.target.value)}
+                  placeholder={`New folder inside "${selectedFolder.name}"...`}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitInsideFolder();
+                    if (e.key === 'Escape') {
+                      setCreatingInsideFolder(false);
+                      setInsideFolderName('');
+                    }
+                  }}
+                  className="flex-1 min-w-0 bg-transparent text-xs text-th-fg outline-none placeholder:text-th-muted"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingInsideFolder(false);
+                    setInsideFolderName('');
+                  }}
+                  className="px-2 py-1 rounded-md text-xs text-th-muted hover:text-th-fg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={commitInsideFolder}
+                  disabled={!insideFolderName.trim()}
+                  className="px-3 py-1 rounded-md bg-th-accent hover:bg-th-accent-hover text-th-accent-fg text-xs font-medium disabled:opacity-45 transition-colors whitespace-nowrap"
+                >
+                  Create
+                </button>
+              </div>
+            )}
+
+            {/* Folder Collage Grid (Root folders in All view, or Subfolders inside a Folder view) */}
+            {(nav.kind === 'all' || (nav.kind === 'folder' && currentSubfolders.length > 0)) && (
               <section className="space-y-4">
+                {nav.kind === 'folder' && currentSubfolders.length > 0 && (
+                  <h2 className="text-sm font-semibold text-th-fg-2">Folders</h2>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                  {notebooks.map((nb) => {
-                    const nbPages = folderPagesMap.get(nb.id) || [];
+                  {(nav.kind === 'all' ? rootFolders : currentSubfolders).map((nb) => {
+                    const nbPages = getFolderRecursivePages(nb.id);
+                    const subCount = (childFoldersMap.get(nb.id) || []).length;
                     const p0 = nbPages[0];
                     const p1 = nbPages[1];
                     const p2 = nbPages[2];
                     const latestTs = p0 ? p0.updatedAt || p0.createdAt : nb.updatedAt || nb.createdAt;
 
                     return (
-                      <button
+                      <div
                         key={nb.id}
-                        type="button"
                         onClick={() => setNav({ kind: 'folder', notebookId: nb.id })}
-                        className="group text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-th-accent rounded-xl"
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setNav({ kind: 'folder', notebookId: nb.id });
+                          }
+                        }}
+                        className="group relative text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-th-accent rounded-xl"
                       >
-                        <div className="aspect-[16/10] w-full rounded-xl overflow-hidden border border-th-border bg-th-surface-2 grid grid-cols-3 gap-[2px] group-hover:border-th-accent transition-all duration-150 group-hover:-translate-y-0.5 shadow-sm th-card">
+                        <div className="relative aspect-[16/10] w-full rounded-xl overflow-hidden border border-th-border bg-th-surface-2 grid grid-cols-3 gap-[2px] group-hover:border-th-accent transition-all duration-150 group-hover:-translate-y-0.5 shadow-sm th-card">
                           <div className="col-span-2 h-full overflow-hidden">
                             <NoteThumbnail
                               page={p0}
@@ -700,22 +932,58 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                               />
                             </div>
                           </div>
+
+                          {/* Folder hover actions */}
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1"
+                          >
+                            <button
+                              type="button"
+                              title="Rename folder"
+                              onClick={() => {
+                                setFolderNameDraft(nb.name);
+                                setRenamingFolderId(nb.id);
+                              }}
+                              className="p-1.5 rounded-md bg-th-surface/95 border border-th-border text-th-fg hover:bg-th-hover transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            {notebooks.length > 1 && (
+                              <button
+                                type="button"
+                                title="Delete folder"
+                                onClick={() => onDeleteFolder(nb.id)}
+                                className="p-1.5 rounded-md bg-th-surface/95 border border-th-border text-th-fg hover:bg-red-600 hover:text-white transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <div className="mt-2.5 px-0.5 space-y-0.5">
                           <div className="text-sm font-semibold text-th-fg truncate">
                             {nb.name}
                           </div>
-                          <div className="flex items-center gap-1.5 text-xs font-normal text-th-muted tabular-nums">
+                          <div className="flex items-center gap-1.5 text-xs font-normal text-th-muted tabular-nums flex-wrap">
                             <span>{formatShortDate(latestTs)}</span>
                             <Folder className="w-3 h-3 text-th-accent shrink-0" />
                             <span>·</span>
                             <span>
                               {nbPages.length} {nbPages.length === 1 ? 'note' : 'notes'}
                             </span>
+                            {subCount > 0 && (
+                              <>
+                                <span>·</span>
+                                <span>
+                                  {subCount} {subCount === 1 ? 'folder' : 'folders'}
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -724,9 +992,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             {/* Notes Grid */}
             <section className="space-y-4">
-              {nav.kind === 'all' && activePages.length > 0 && (
+              {((nav.kind === 'all' && activePages.length > 0) ||
+                (nav.kind === 'folder' && currentSubfolders.length > 0)) && (
                 <div className="pt-2 border-t border-th-border">
-                  <h2 className="text-sm font-semibold text-th-fg-2">All Notes</h2>
+                  <h2 className="text-sm font-semibold text-th-fg-2">
+                    {nav.kind === 'folder' ? 'Notes' : 'All Notes'}
+                  </h2>
                 </div>
               )}
 
@@ -890,13 +1161,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       type="button"
                       onClick={() => {
                         setNewMenuOpen(false);
-                        setDeviceOpen(true);
-                        setCreatingFolder(true);
+                        if (nav.kind === 'folder' && selectedFolder) {
+                          setInsideFolderName('');
+                          setCreatingInsideFolder(true);
+                        } else {
+                          setDeviceOpen(true);
+                          setCreatingParentId(undefined);
+                          setCreatingFolder(true);
+                        }
                       }}
                       className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 text-th-fg hover:bg-th-hover"
                     >
                       <FolderPlus className="w-3.5 h-3.5 text-th-accent" />
-                      New Folder
+                      {nav.kind === 'folder' && selectedFolder ? 'New Subfolder' : 'New Folder'}
                     </button>
                   </div>
                 </>

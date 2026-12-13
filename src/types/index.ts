@@ -1,4 +1,5 @@
-export type ThemeMode = 'dark' | 'light' | 'midnight' | 'coastal' | 'astrox';
+export type ThemeMode = 'dark' | 'light' | 'midnight' | 'coastal' | 'astrox' | 'sunbeam';
+export type BoardLayoutStyle = 'current' | 'new';
 
 export type PenToolType = 'pen' | 'pencil' | 'fountain' | 'brush' | 'highlighter' | 'laser';
 export type EraserToolType = 'stroke-eraser' | 'partial-eraser';
@@ -46,6 +47,7 @@ export type RenderingMode = 'auto' | 'software-fallback';
 
 export interface DrawingSettings {
   smoothness: number; // 0..100 (0 = raw, 1-99 = adaptive stabilized, 100 = straight line)
+  toolSmoothness?: Record<string, number>; // Independent 0..100 smoothness per drawing tool (pen, pencil, laser, brush, highlighter, fountain)
   pressureSensitivityEnabled: boolean; // ON/OFF toggle
   pressureCurve: PressureCurvePreset;
   defaultPenSize: number;
@@ -185,6 +187,7 @@ export interface Workspace {
 export interface Notebook {
   id: string;
   workspaceId: string;
+  parentId?: string;
   ownerId: string;
   name: string;
   description?: string;
@@ -293,6 +296,7 @@ export interface LaserTrail {
   color: string;
   size: number;
   blink?: boolean;
+  smoothness?: number;
   points: Array<{ x: number; y: number; t: number }>;
 }
 
@@ -300,6 +304,8 @@ export type SaveStatus = 'saved' | 'saving' | 'local' | 'error';
 
 export interface AppPreferences {
   theme: ThemeMode;
+  boardLayout: BoardLayoutStyle;
+  updatedAt?: number;
   palmRejection: boolean;
   autoShapeRecognition: boolean;
   laserDurationMs: number;

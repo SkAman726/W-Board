@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Bug,
   Check,
   ChevronDown,
   Coffee,
@@ -161,8 +160,6 @@ interface MinimalTopBarProps {
   onOpenDrawingSettings: () => void;
   onOpenShortcuts: () => void;
   onToggleFullscreen: () => void;
-  shapeDebugMode: boolean;
-  onToggleShapeDebugMode: () => void;
   hasUpdateAvailable?: boolean;
   updateVersionLabel?: string;
   onOpenUpdates: () => void;
@@ -201,8 +198,6 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
   onOpenDrawingSettings,
   onOpenShortcuts,
   onToggleFullscreen,
-  shapeDebugMode,
-  onToggleShapeDebugMode,
   hasUpdateAvailable = false,
   updateVersionLabel,
   onOpenUpdates,
@@ -909,23 +904,6 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                 >
                   <Keyboard className="w-3.5 h-3.5 text-th-muted" />
                   Shortcuts
-                </button>
-                <div className="h-px bg-th-border my-1" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleShapeDebugMode();
-                    setSettingsMenuOpen(false);
-                  }}
-                  className="w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 text-th-fg-2 hover:bg-th-hover transition-colors"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Bug className="w-3.5 h-3.5 text-th-accent" />
-                    Shape Debug
-                  </span>
-                  <span className="text-[11px] font-sans font-medium text-th-accent">
-                    {shapeDebugMode ? 'On' : 'Off'}
-                  </span>
                 </button>
               </div>
             </>

@@ -161,16 +161,27 @@ export function deletePageContentLocal(pageId: string): void {
   void fetch(`/api/storage/pages/${encodeURIComponent(pageId)}`, { method: 'DELETE' }).catch(() => {});
 }
 
-export function persistSettingsLocal(prefs: AppPreferences): void {
-  if (settingsSyncTimer !== null) clearTimeout(settingsSyncTimer);
-  settingsSyncTimer = window.setTimeout(() => {
+export function persistSettingsLocal(prefs: AppPreferences, immediate = false): void {
+  if (settingsSyncTimer !== null) {
+    clearTimeout(settingsSyncTimer);
     settingsSyncTimer = null;
+  }
+  const send = () => {
     void fetch('/api/storage/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(prefs),
+      keepalive: true,
     }).catch(() => {});
-  }, 250);
+  };
+  if (immediate) {
+    send();
+    return;
+  }
+  settingsSyncTimer = window.setTimeout(() => {
+    settingsSyncTimer = null;
+    send();
+  }, 220);
 }
 
 export async function createLocalBackupOnDisk(): Promise<{ filename: string; sizeBytes: number } | null> {

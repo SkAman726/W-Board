@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, RotateCcw, Sliders, X } from 'lucide-react';
 import type {
+  BoardLayoutStyle,
   DrawingSettings,
   PageMeta,
   PageMode,
@@ -27,7 +28,9 @@ interface DrawingSettingsModalProps {
   settings: DrawingSettings;
   activePage: PageMeta | null;
   theme: ThemeMode;
+  boardLayout: BoardLayoutStyle;
   onSelectTheme: (theme: ThemeMode) => void;
+  onChangeBoardLayout: (layout: BoardLayoutStyle) => void;
   onUpdatePaper: (patch: PaperUpdatePatch) => void;
   onChange: (next: DrawingSettings) => void;
   onRestoreDefaults: () => void;
@@ -63,7 +66,9 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
   settings,
   activePage,
   theme,
+  boardLayout,
   onSelectTheme,
+  onChangeBoardLayout,
   onUpdatePaper,
   onChange,
   onRestoreDefaults,
@@ -175,13 +180,50 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
         {/* Settings Sections */}
         <div className="flex-1 overflow-y-auto px-6 divide-y divide-th-border/70 text-xs font-sans">
+          {/* 0. Board Layout Toggle: Circular Tool vs Straight Bar */}
+          <div className="py-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-semibold text-th-fg">Toolbar Style</span>
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-th-surface-2 border border-th-border">
+                {(
+                  [
+                    { id: 'current' as const, label: 'Circular Tool' },
+                    { id: 'new' as const, label: 'Straight Bar' },
+                  ] as const
+                ).map((opt) => {
+                  const selected = boardLayout === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeBoardLayout(opt.id)}
+                      aria-pressed={selected}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        selected
+                          ? 'bg-th-accent text-th-accent-fg shadow-xs'
+                          : 'text-th-muted hover:text-th-fg'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[11px] text-th-muted leading-snug">
+              {boardLayout === 'new'
+                ? 'Floating bottom bar with pop-up tool options and settings dock.'
+                : 'Classic top bar with the draggable circular tool wheel.'}
+            </p>
+          </div>
+
           {/* 1. Theme Section (Visual Miniature Previews Only — No Theme Names) */}
           <div className="py-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-th-fg">Theme</span>
             </div>
 
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-3 gap-2.5">
               {THEME_DEFINITIONS.map((t) => {
                 const selected = theme === t.id;
                 const p = t.preview;

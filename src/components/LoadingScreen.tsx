@@ -12,44 +12,29 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ visible }) => {
         <motion.div
           key="app-loading-screen"
           initial={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.4, ease: 'easeOut' } }}
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-th-bg text-th-fg select-none"
+          exit={{ opacity: 0, transition: { duration: 0.42, ease: 'easeOut' } }}
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-th-bg text-th-fg select-none px-6 transition-colors duration-200"
         >
-          {/* Centered Still Brand Logo with Rounded Edges */}
+          {/* Centered Neue Machina Wordmark + Rounded Progress Track */}
           <div className="flex flex-col items-center">
-            <div className="relative flex items-center justify-center w-24 h-24 rounded-3xl overflow-hidden bg-th-surface border border-th-border shadow-xl th-card">
-              <img
-                src="/logo.png"
-                alt="W Board Logo"
-                className="w-16 h-16 object-cover rounded-2xl"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  if (!img.dataset.fallbackApplied) {
-                    img.dataset.fallbackApplied = '1';
-                    img.src = '/logo.svg';
-                  }
-                }}
-              />
-            </div>
+            <h1 className="font-display text-[44px] sm:text-[58px] font-extrabold tracking-[-0.03em] leading-none text-th-fg whitespace-nowrap">
+              W Board
+            </h1>
 
-            <div className="mt-5 text-center">
-              <h1 className="text-lg font-semibold tracking-tight text-th-fg">
-                W Board
-              </h1>
-              <p className="mt-1 text-xs text-th-muted">
-                Preparing your canvas...
-              </p>
-            </div>
-
-            {/* Sleek indeterminate loading track */}
-            <div className="mt-5 w-44 h-1 rounded-full bg-th-border overflow-hidden relative">
+            <div className="mt-6 w-56 sm:w-64 h-[7px] rounded-full bg-th-border overflow-hidden relative">
               <motion.div
-                className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-th-accent"
-                initial={{ x: '-100%' }}
-                animate={{ x: '220%' }}
-                transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
+                className="h-full rounded-full bg-th-fg"
+                initial={{ width: '0%' }}
+                animate={{ width: ['8%', '46%', '84%', '100%'] }}
+                transition={{ duration: 1.9, times: [0, 0.35, 0.78, 1], ease: [0.22, 1, 0.36, 1] }}
               />
             </div>
+          </div>
+
+          {/* Bottom-center quiet attribution matching splash reference */}
+          <div className="fixed bottom-10 inset-x-0 flex flex-col items-center text-center font-sans text-xs sm:text-[13px] font-normal leading-[1.45] tracking-[0.01em] text-th-muted">
+            <span>Designed By Shariar</span>
+            <span>Created By Aman</span>
           </div>
         </motion.div>
       )}

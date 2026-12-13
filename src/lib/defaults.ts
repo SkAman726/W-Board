@@ -80,6 +80,7 @@ export const NOTEBOOK_COLORS = [
 export const NOTEBOOK_ICONS = ['📓', '📐', '💡', '🧪', '🎨', '📚', '🧠', '⚡', '🗺️', '📝', '🏗️', '🎯'];
 
 export const FONT_FAMILIES = [
+  { label: 'Neue Machina', value: '"PP Neue Machina", "Neue Machina", "Syne", sans-serif' },
   { label: 'Nunito Sans', value: '"Nunito Sans", sans-serif' },
   { label: 'DM Sans', value: '"DM Sans", sans-serif' },
   { label: 'Plus Jakarta Sans', value: '"Plus Jakarta Sans", sans-serif' },
@@ -180,8 +181,18 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   search: 'Ctrl+K',
 };
 
+export const DEFAULT_TOOL_SMOOTHNESS: Record<string, number> = {
+  pen: 15,
+  pencil: 8,
+  laser: 25,
+  fountain: 12,
+  brush: 18,
+  highlighter: 20,
+};
+
 export const DEFAULT_DRAWING_SETTINGS = {
   smoothness: 15,
+  toolSmoothness: { ...DEFAULT_TOOL_SMOOTHNESS },
   pressureSensitivityEnabled: true,
   pressureCurve: 'balanced' as const,
   defaultPenSize: 4.5,
@@ -192,6 +203,7 @@ export const DEFAULT_DRAWING_SETTINGS = {
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
   theme: 'dark',
+  boardLayout: 'new',
   palmRejection: true,
   autoShapeRecognition: true,
   laserDurationMs: 1650,

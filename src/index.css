@@ -2,8 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  --font-display: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "PP Neue Machina", "Neue Machina", "Syne", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "PP Neue Machina", "Neue Machina", "Syne", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Lora", ui-serif, Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
@@ -69,6 +69,17 @@
   --th-scroll: rgba(127, 140, 106, 0.3);
   --th-scroll-hover: rgba(30, 59, 47, 0.45);
   --th-shadow: 0 10px 28px rgba(26, 36, 32, 0.12);
+  --th-dock-bg: #FCFBF8;
+  --th-dock-fg: #1A2420;
+  --th-dock-muted: #55635B;
+  --th-dock-hover: #EFE9DC;
+  --th-dock-active-bg: #1E3B2F;
+  --th-dock-active-fg: #F5F0E6;
+  --th-dock-border: #CFC6B3;
+  --th-dock-shadow: 0 8px 24px rgba(26, 36, 32, 0.14);
+  --th-popup-bg: #FCFBF8;
+  --th-popup-shadow: 0 14px 36px rgba(26, 36, 32, 0.18);
+  --th-hamburger: #1E3B2F;
 }
 
 /* 2. Dark (Deep Forest & Brass Gold) */
@@ -104,6 +115,17 @@
   --th-scroll: rgba(127, 140, 106, 0.28);
   --th-scroll-hover: rgba(200, 180, 138, 0.44);
   --th-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --th-dock-bg: #19211F;
+  --th-dock-fg: #F5F0E6;
+  --th-dock-muted: #96A29A;
+  --th-dock-hover: #2A3732;
+  --th-dock-active-bg: #C8B48A;
+  --th-dock-active-fg: #141918;
+  --th-dock-border: #33433D;
+  --th-dock-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --th-popup-bg: #19211F;
+  --th-popup-shadow: 0 18px 42px rgba(0, 0, 0, 0.56);
+  --th-hamburger: #C8B48A;
 }
 
 /* 3. Midnight Indigo & Apricot (#2D3250, #424769, #7077A1, #F6B17A) */
@@ -138,6 +160,17 @@
   --th-scroll: rgba(112, 119, 161, 0.42);
   --th-scroll-hover: rgba(246, 177, 122, 0.58);
   --th-shadow: 0 12px 32px rgba(17, 20, 38, 0.48);
+  --th-dock-bg: #424769;
+  --th-dock-fg: #F6F7FB;
+  --th-dock-muted: #C2C8E6;
+  --th-dock-hover: #535982;
+  --th-dock-active-bg: #F6B17A;
+  --th-dock-active-fg: #1E2238;
+  --th-dock-border: #7077A1;
+  --th-dock-shadow: 0 12px 32px rgba(17, 20, 38, 0.5);
+  --th-popup-bg: #393E5E;
+  --th-popup-shadow: 0 18px 40px rgba(17, 20, 38, 0.58);
+  --th-hamburger: #F6B17A;
 }
 
 /* 4. Coastal Cream, Coral Peach & Sky Blue (#F4BAA3, #F4F0E2, #A6C8E2, #619DC6) */
@@ -172,6 +205,17 @@
   --th-scroll: rgba(97, 157, 198, 0.35);
   --th-scroll-hover: rgba(244, 186, 163, 0.65);
   --th-shadow: 0 10px 26px rgba(27, 48, 66, 0.14);
+  --th-dock-bg: #619DC6;
+  --th-dock-fg: #0D2030;
+  --th-dock-muted: #1B3A52;
+  --th-dock-hover: #7BB0D4;
+  --th-dock-active-bg: #F4BAA3;
+  --th-dock-active-fg: #1B3042;
+  --th-dock-border: #4E8DB9;
+  --th-dock-shadow: 0 10px 26px rgba(27, 48, 66, 0.18);
+  --th-popup-bg: #FAF7EE;
+  --th-popup-shadow: 0 16px 36px rgba(27, 48, 66, 0.2);
+  --th-hamburger: #619DC6;
 }
 
 /* 5. AstroX Retro Editorial (#FAF6E6, #C82825, #F0A15A, #1C3454, #FFFFFF, #141414) */
@@ -206,21 +250,93 @@
   --th-scroll: rgba(20, 20, 20, 0.35);
   --th-scroll-hover: rgba(200, 40, 37, 0.65);
   --th-shadow: 3px 3px 0px #141414;
+  --th-dock-bg: #F0A15A;
+  --th-dock-fg: #141414;
+  --th-dock-muted: #3A2512;
+  --th-dock-hover: #F5BA80;
+  --th-dock-active-bg: #C82825;
+  --th-dock-active-fg: #FAF6E6;
+  --th-dock-border: #141414;
+  --th-dock-shadow: 4px 4px 0px #141414;
+  --th-popup-bg: #FFFFFF;
+  --th-popup-shadow: 4px 4px 0px #141414;
+  --th-hamburger: #C82825;
+}
+
+/* 6. Sunbeam Studio (Warm Cream #FFF8CE, Amber Orange #FF9E00, Crisp White & Solid Black Shadows) */
+[data-theme="sunbeam"] {
+  --th-bg: #FFF8CE;
+  --th-surface: #FFFFFF;
+  --th-surface-2: #FFF3B0;
+  --th-hover: #FFE885;
+  --th-active: #FF9E00;
+  --th-border: #141414;
+  --th-border-strong: #000000;
+  --th-fg: #0D0D0D;
+  --th-fg-2: #242016;
+  --th-muted: #5C5238;
+  --th-accent: #FF9E00;
+  --th-accent-hover: #EB8F00;
+  --th-accent-fg: #0A0A0A;
+  --th-accent-2: #111111;
+  --th-accent-2-fg: #FFF8CE;
+  --th-header: #FF9E00;
+  --th-header-fg: #0A0A0A;
+  --th-header-muted: #3D2800;
+  --th-header-border: #000000;
+  --th-header-hover: #F08F00;
+  --th-sidebar: #FFF4BA;
+  --th-wheel-bg: #FF9E00;
+  --th-wheel-hub: #FFF8CE;
+  --th-wheel-wedge: #FFFFFF;
+  --th-wheel-active: #111111;
+  --th-wheel-active-fg: #FFF8CE;
+  --th-wheel-stroke: #000000;
+  --th-scroll: rgba(0, 0, 0, 0.25);
+  --th-scroll-hover: rgba(255, 158, 0, 0.78);
+  --th-shadow: 4px 4px 0px #000000;
+  --th-dock-bg: #FF9E00;
+  --th-dock-fg: #0A0A0A;
+  --th-dock-muted: #362200;
+  --th-dock-hover: #FFB129;
+  --th-dock-active-bg: #0D0D0D;
+  --th-dock-active-fg: #FFF8CE;
+  --th-dock-border: #000000;
+  --th-dock-shadow: 5px 5px 0px #000000;
+  --th-popup-bg: #FFFFFF;
+  --th-popup-shadow: 5px 5px 0px #000000;
+  --th-hamburger: #FF9E00;
 }
 
 .th-elevated {
   box-shadow: var(--th-shadow);
 }
 
-[data-theme="astrox"] .th-card {
+[data-theme="astrox"] .th-card,
+[data-theme="sunbeam"] .th-card {
   border-width: 1.5px;
-  border-color: #141414;
-  box-shadow: 3px 3px 0px #141414;
+  border-color: var(--th-border-strong);
+  box-shadow: var(--th-shadow);
 }
 
-[data-theme="astrox"] .th-btn-pop {
-  border: 1.5px solid #141414;
-  box-shadow: 2px 2px 0px #141414;
+[data-theme="astrox"] .th-btn-pop,
+[data-theme="sunbeam"] .th-btn-pop {
+  border: 1.5px solid var(--th-border-strong);
+  box-shadow: 3px 3px 0px var(--th-border-strong);
+}
+
+.th-dock {
+  background-color: var(--th-dock-bg);
+  color: var(--th-dock-fg);
+  border: 1.5px solid var(--th-dock-border);
+  box-shadow: var(--th-dock-shadow);
+}
+
+.th-dock-popup {
+  background-color: var(--th-popup-bg);
+  color: var(--th-fg);
+  border: 1.5px solid var(--th-dock-border);
+  box-shadow: var(--th-popup-shadow);
 }
 
 html, body, #root {
@@ -295,7 +411,7 @@ html, body, #root {
 }
 
 .animate-laser-blink {
-  animation: laser-blink-preview 0.65s ease-in-out infinite;
+  animation: laser-blink-preview 1.35s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
