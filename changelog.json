@@ -1,18 +1,22 @@
 {
-  "version": "1.4.1",
-  "title": "W Board 1.4.1",
-  "summary": "Upgraded glowing laser pointer with duration and blink controls, 5 full-app themes with visual previews, and improved shape recognition and rotation.",
+  "version": "1.5.0",
+  "title": "W Board 1.5.0",
+  "summary": "New Straight Bar workspace layout, Neue Machina typography, per-tool precision smoothness, nested folders, and faster ink rendering.",
   "features": [
-    "Added 5 full-app themes in Drawing & Theme Settings with visual-only theme previews",
-    "Upgraded Laser Pointer with a brighter glowing beam and symmetric rounded ends",
-    "Added Laser settings popover for beam width, screen duration, and blinking mode",
-    "Replaced Fountain Pen with Laser on the radial tool wheel",
-    "Simplified pen style selector to clean visual previews without text labels"
+    "New Straight Bar toolbar layout with animated upward tool and color palette popups, bottom-right quick controls (Zoom, Settings, Export, Fullscreen), and a minimal top bar with Home and Notebooks & Pages menu",
+    "Toolbar Layout switcher in Settings to toggle between Circular Tool and Straight Bar",
+    "Neue Machina typography applied across the board and startup loading screen",
+    "Theme-reactive startup loading screen that matches your selected theme immediately without flashing",
+    "Create subfolders directly inside existing folders for nested notebook organization",
+    "Independent per-tool smoothness controls (Pen, Pencil, Brush, Highlighter, and Laser) with 1% precision slider and direct percentage input",
+    "Second-click tool editing: first click selects a tool cleanly, second click on the active tool opens its edit popup"
   ],
   "fixes": [
-    "Preserved dotted, dashed, and pencil stroke styles when converting strokes with shape recognition",
-    "Moved the floating selection toolbar higher so it no longer overlaps the shape rotation handle",
-    "Synced resize handles to rotate accurately alongside rotated shapes",
-    "Logged http://localhost:3000 on local dev server startup for direct Windows browser access"
+    "Fixed pencil strokes wriggling like a snake by anchoring pencil grain to world coordinates with incremental path caching for faster rendering",
+    "Made the laser pointer solid with a glowing halo (removed the white center line) and slowed down its blink pulse",
+    "Fixed smoothness precision so every 1% step smoothly adjusts stabilization instead of jumping in increments of 5",
+    "Fixed theme persistence so your chosen theme stays saved permanently across app restarts",
+    "Adjusted Straight Bar horizontal positioning slightly to the right for better visual balance",
+    "Removed unused Shape Debug clutter from the board UI and optimized stroke rendering"
   ]
 }

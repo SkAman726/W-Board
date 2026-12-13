@@ -1,22 +1,8 @@
 {
-  "version": "1.5.0",
-  "title": "W Board 1.5.0",
-  "summary": "New Straight Bar workspace layout, Neue Machina typography, per-tool precision smoothness, nested folders, and faster ink rendering.",
-  "features": [
-    "New Straight Bar toolbar layout with animated upward tool and color palette popups, bottom-right quick controls (Zoom, Settings, Export, Fullscreen), and a minimal top bar with Home and Notebooks & Pages menu",
-    "Toolbar Layout switcher in Settings to toggle between Circular Tool and Straight Bar",
-    "Neue Machina typography applied across the board and startup loading screen",
-    "Theme-reactive startup loading screen that matches your selected theme immediately without flashing",
-    "Create subfolders directly inside existing folders for nested notebook organization",
-    "Independent per-tool smoothness controls (Pen, Pencil, Brush, Highlighter, and Laser) with 1% precision slider and direct percentage input",
-    "Second-click tool editing: first click selects a tool cleanly, second click on the active tool opens its edit popup"
-  ],
-  "fixes": [
-    "Fixed pencil strokes wriggling like a snake by anchoring pencil grain to world coordinates with incremental path caching for faster rendering",
-    "Made the laser pointer solid with a glowing halo (removed the white center line) and slowed down its blink pulse",
-    "Fixed smoothness precision so every 1% step smoothly adjusts stabilization instead of jumping in increments of 5",
-    "Fixed theme persistence so your chosen theme stays saved permanently across app restarts",
-    "Adjusted Straight Bar horizontal positioning slightly to the right for better visual balance",
-    "Removed unused Shape Debug clutter from the board UI and optimized stroke rendering"
+  "name": "W-Board",
+  "description": "Advanced digital note-taking and handwriting studio with infinite canvas, graphic tablet pressure ink engine, geometric shape recognition, OneNote-style organization, cloud sync, real-time collaboration, and optional handwriting OCR.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }
