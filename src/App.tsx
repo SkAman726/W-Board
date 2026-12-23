@@ -79,6 +79,7 @@ import type {
   NotebookBackupArchive,
   PageContentData,
   PageMeta,
+  PaperStyle,
   PenPreset,
   PenStrokeStyle,
   PolygonConfig,
@@ -191,6 +192,8 @@ export default function App() {
   const [activeNotebookId, setActiveNotebookId] = useState('');
   const [activeSectionId, setActiveSectionId] = useState('');
   const [activePageId, setActivePageId] = useState('');
+  // Session-only defaults for newly created pages (reset automatically when the app restarts)
+  const sessionPaperDefaultsRef = useRef<{ paperStyle?: PaperStyle; backgroundColor?: string }>({});
 
   // Page contents cache & infinite viewport
   const [contentsCache, setContentsCache] = useState<Record<string, PageContentData>>({});
@@ -598,10 +601,13 @@ export default function App() {
     [contentsCache, activePageId]
   );
 
-  // Automatically persist hierarchy to SQLite + IndexedDB
+  // Automatically persist hierarchy to SQLite + IndexedDB (and mirror folderParents into app_settings for OTA compatibility)
   useEffect(() => {
     if (isLoadingData || workspaces.length === 0) return;
-    persistHierarchy({ workspaces, notebooks, sections, pages });
+    const { folderParentsChanged } = persistHierarchy({ workspaces, notebooks, sections, pages });
+    if (folderParentsChanged && didBootstrapSettingsRef.current) {
+      persistSettingsLocal(prefsRef.current, true);
+    }
   }, [workspaces, notebooks, sections, pages, isLoadingData]);
 
   // Automatically persist current viewport position per page so notes always resume where you left off
@@ -1428,8 +1434,10 @@ export default function App() {
       pageMode: 'infinite',
       pageSize: 'A4',
       orientation: 'portrait',
-      paperStyle: 'blank',
-      backgroundColor: getThemeDefinition(prefs.theme).defaultCanvasBg,
+      paperStyle: sessionPaperDefaultsRef.current.paperStyle ?? 'blank',
+      backgroundColor:
+        sessionPaperDefaultsRef.current.backgroundColor ??
+        getThemeDefinition(prefs.theme).defaultCanvasBg,
       templateId: 'none',
       createdAt: now,
       updatedAt: now,
@@ -1515,8 +1523,10 @@ export default function App() {
       pageMode: 'infinite',
       pageSize: 'A4',
       orientation: 'portrait',
-      paperStyle: 'blank',
-      backgroundColor: getThemeDefinition(prefs.theme).defaultCanvasBg,
+      paperStyle: sessionPaperDefaultsRef.current.paperStyle ?? 'blank',
+      backgroundColor:
+        sessionPaperDefaultsRef.current.backgroundColor ??
+        getThemeDefinition(prefs.theme).defaultCanvasBg,
       templateId: 'none',
       lastViewport: { x: 0, y: 0, scale: 1 },
       lastOpenedAt: now,
@@ -1739,8 +1749,11 @@ export default function App() {
       pageMode: 'infinite',
       pageSize: 'A4',
       orientation: 'portrait',
-      paperStyle: 'blank',
-      backgroundColor: activePage?.backgroundColor || getThemeDefinition(prefs.theme).defaultCanvasBg,
+      paperStyle: sessionPaperDefaultsRef.current.paperStyle ?? 'blank',
+      backgroundColor:
+        sessionPaperDefaultsRef.current.backgroundColor ??
+        activePage?.backgroundColor ??
+        getThemeDefinition(prefs.theme).defaultCanvasBg,
       templateId: 'none',
       createdAt: now,
       updatedAt: now,
@@ -1825,6 +1838,12 @@ export default function App() {
         templateId: activePage.templateId ?? 'none',
       },
     });
+    if (patch.paperStyle) {
+      sessionPaperDefaultsRef.current.paperStyle = patch.paperStyle;
+    }
+    if (patch.backgroundColor) {
+      sessionPaperDefaultsRef.current.backgroundColor = patch.backgroundColor;
+    }
     const updated: PageMeta = { ...activePage, ...patch, updatedAt: Date.now() };
     setPages((prev) => prev.map((p) => (p.id === activePage.id ? updated : p)));
 

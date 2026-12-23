@@ -1,9 +1,33 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+  font-family: "Neue Machina";
+  src: url("/fonts/neuemachina-light.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Neue Machina";
+  src: url("/fonts/neuemachina-regular.woff2") format("woff2");
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Neue Machina";
+  src: url("/fonts/neuemachina-ultrabold.woff2") format("woff2");
+  font-weight: 700 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @theme inline {
-  --font-display: "PP Neue Machina", "Neue Machina", "Syne", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "PP Neue Machina", "Neue Machina", "Syne", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Neue Machina", "PP Neue Machina", "Syne", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Neue Machina", "PP Neue Machina", "Syne", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Lora", ui-serif, Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 

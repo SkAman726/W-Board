@@ -118,8 +118,112 @@ export class LocalSqliteStore {
     fs.mkdirSync(this.assetsDir, { recursive: true });
     fs.mkdirSync(this.backupsDir, { recursive: true });
 
-    this.db = new DatabaseSync(this.dbPath);
+    this.db = this.openHealthyDatabase();
+  }
+
+  private isCorruptError(err: unknown): boolean {
+    if (!err) return false;
+    const msg = err instanceof Error ? err.message : String(err);
+    const code = typeof err === 'object' && err !== null && 'errcode' in err
+      ? Number((err as { errcode?: unknown }).errcode)
+      : NaN;
+    // SQLite primary error codes: 11 = SQLITE_CORRUPT, 26 = SQLITE_NOTADB
+    if (code === 11 || code === 26) return true;
+    return /database disk image is malformed|file is not a database|SQLITE_CORRUPT|SQLITE_NOTADB/i.test(
+      msg
+    );
+  }
+
+  private verifyIntegrity(db: DatabaseSync): void {
+    const check = db.prepare('PRAGMA quick_check(1)').get() as Record<string, unknown> | undefined;
+    const status = check ? String(Object.values(check)[0] ?? '').toLowerCase() : '';
+    if (status !== 'ok') {
+      throw new Error(`database disk image is malformed (quick_check: ${status || 'unknown'})`);
+    }
+    // Probe primary tables to catch corruption in secondary indexes/pages
+    db.prepare('SELECT id FROM workspaces LIMIT 1').all();
+    db.prepare('SELECT id FROM notebooks LIMIT 1').all();
+    db.prepare('SELECT id FROM sections LIMIT 1').all();
+    db.prepare('SELECT id FROM pages LIMIT 1').all();
+    db.prepare('SELECT page_id FROM page_contents LIMIT 1').all();
+    db.prepare('SELECT key FROM app_settings LIMIT 1').all();
+  }
+
+  private quarantineCorruptFiles(): string {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const quarantineDir = path.join(this.backupsDir, `corrupt-${stamp}`);
+    fs.mkdirSync(quarantineDir, { recursive: true });
+
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      const src = `${this.dbPath}${suffix}`;
+      if (!fs.existsSync(src)) continue;
+      const dst = path.join(quarantineDir, path.basename(src));
+      try {
+        fs.renameSync(src, dst);
+      } catch {
+        try {
+          fs.copyFileSync(src, dst);
+        } catch {
+          // ignore backup copy failure
+        }
+        try {
+          fs.unlinkSync(src);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    }
+    return quarantineDir;
+  }
+
+  private openHealthyDatabase(): DatabaseSync {
+    try {
+      const db = new DatabaseSync(this.dbPath);
+      this.db = db;
+      this.initSchema();
+      this.verifyIntegrity(db);
+      return db;
+    } catch (err) {
+      if (!this.isCorruptError(err)) throw err;
+      try {
+        this.db?.close();
+      } catch {
+        // ignore close error on corrupt handle
+      }
+      const backupDir = this.quarantineCorruptFiles();
+      console.warn(
+        `Recovered from malformed SQLite database. Quarantined copy saved to ${backupDir}.`
+      );
+      const fresh = new DatabaseSync(this.dbPath);
+      this.db = fresh;
+      this.initSchema();
+      return fresh;
+    }
+  }
+
+  private rebuildDatabase(): void {
+    try {
+      this.db?.close();
+    } catch {
+      // ignore close error on corrupt handle
+    }
+    const backupDir = this.quarantineCorruptFiles();
+    console.warn(
+      `Recovered from runtime malformed SQLite database. Quarantined copy saved to ${backupDir}.`
+    );
+    const fresh = new DatabaseSync(this.dbPath);
+    this.db = fresh;
     this.initSchema();
+  }
+
+  private withRecovery<T>(operation: () => T): T {
+    try {
+      return operation();
+    } catch (err) {
+      if (!this.isCorruptError(err)) throw err;
+      this.rebuildDatabase();
+      return operation();
+    }
   }
 
   private initSchema() {
@@ -218,6 +322,14 @@ export class LocalSqliteStore {
   }
 
   getBootstrap(): {
+    hierarchy: HierarchyPayload | null;
+    contents: Record<string, StoredPageContent>;
+    settings: Record<string, unknown> | null;
+  } {
+    return this.withRecovery(() => this.getBootstrapInternal());
+  }
+
+  private getBootstrapInternal(): {
     hierarchy: HierarchyPayload | null;
     contents: Record<string, StoredPageContent>;
     settings: Record<string, unknown> | null;
@@ -349,6 +461,10 @@ export class LocalSqliteStore {
   }
 
   saveHierarchy(payload: HierarchyPayload): void {
+    this.withRecovery(() => this.saveHierarchyInternal(payload));
+  }
+
+  private saveHierarchyInternal(payload: HierarchyPayload): void {
     const now = Date.now();
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -437,12 +553,20 @@ export class LocalSqliteStore {
 
       this.db.exec('COMMIT');
     } catch (err) {
-      this.db.exec('ROLLBACK');
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback error if handle is corrupt
+      }
       throw err;
     }
   }
 
   savePageContent(pageId: string, content: StoredPageContent): void {
+    this.withRecovery(() => this.savePageContentInternal(pageId, content));
+  }
+
+  private savePageContentInternal(pageId: string, content: StoredPageContent): void {
     const safePageId = sanitizeId(pageId, 'page');
     const now = Date.now();
     const strokesJson = JSON.stringify(Array.isArray(content.strokes) ? content.strokes : []);
@@ -478,35 +602,45 @@ export class LocalSqliteStore {
 
       this.db.exec('COMMIT');
     } catch (err) {
-      this.db.exec('ROLLBACK');
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback error if handle is corrupt
+      }
       throw err;
     }
   }
 
   deletePageContent(pageId: string): void {
-    const safePageId = sanitizeId(pageId, 'page');
-    this.db.prepare('DELETE FROM page_contents WHERE page_id = ?').run(safePageId);
-    this.db.prepare('DELETE FROM autosave_recovery WHERE page_id = ?').run(safePageId);
+    this.withRecovery(() => {
+      const safePageId = sanitizeId(pageId, 'page');
+      this.db.prepare('DELETE FROM page_contents WHERE page_id = ?').run(safePageId);
+      this.db.prepare('DELETE FROM autosave_recovery WHERE page_id = ?').run(safePageId);
+    });
   }
 
   getSettings(): Record<string, unknown> | null {
-    const row = this.db
-      .prepare('SELECT value_json FROM app_settings WHERE key = ?')
-      .get('preferences') as Record<string, unknown> | undefined;
-    return row ? safeJsonParse<Record<string, unknown> | null>(row.value_json, null) : null;
+    return this.withRecovery(() => {
+      const row = this.db
+        .prepare('SELECT value_json FROM app_settings WHERE key = ?')
+        .get('preferences') as Record<string, unknown> | undefined;
+      return row ? safeJsonParse<Record<string, unknown> | null>(row.value_json, null) : null;
+    });
   }
 
   saveSettings(settings: Record<string, unknown>): void {
-    const now = Date.now();
-    this.db
-      .prepare(
-        `INSERT INTO app_settings (key, value_json, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET
-           value_json = excluded.value_json,
-           updated_at = excluded.updated_at`
-      )
-      .run('preferences', JSON.stringify(settings), now);
+    this.withRecovery(() => {
+      const now = Date.now();
+      this.db
+        .prepare(
+          `INSERT INTO app_settings (key, value_json, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET
+             value_json = excluded.value_json,
+             updated_at = excluded.updated_at`
+        )
+        .run('preferences', JSON.stringify(settings), now);
+    });
   }
 
   createLocalBackupSnapshot(): { filename: string; createdAt: number; sizeBytes: number } {
@@ -542,6 +676,11 @@ export class LocalSqliteStore {
   }
 
   close(): void {
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {
+      // ignore checkpoint failure on shutdown
+    }
     this.db.close();
   }
 }

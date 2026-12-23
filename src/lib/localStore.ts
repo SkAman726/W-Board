@@ -30,9 +30,110 @@ export interface BootstrapLocalResult {
 }
 
 const LOCAL_SCOPE = 'local';
+const FOLDER_PARENTS_KEY = 'wboard_folder_parents_v1';
 const pageSyncTimers = new Map<string, number>();
 let hierarchySyncTimer: number | null = null;
 let settingsSyncTimer: number | null = null;
+let lastSavedFolderParentsJson = '';
+
+function sanitizeFolderParentsMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof k === 'string' && typeof v === 'string' && k && v && k !== v) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function buildFolderParentsMap(notebooks: Notebook[]): Record<string, string> {
+  const validIds = new Set(notebooks.map((n) => n.id));
+  const out: Record<string, string> = {};
+  for (const nb of notebooks) {
+    if (nb.parentId && nb.parentId !== nb.id && validIds.has(nb.parentId)) {
+      out[nb.id] = nb.parentId;
+    }
+  }
+  return out;
+}
+
+function loadLocalFolderParents(): { exists: boolean; map: Record<string, string> } {
+  try {
+    const raw = localStorage.getItem(FOLDER_PARENTS_KEY);
+    if (raw === null) return { exists: false, map: {} };
+    return { exists: true, map: sanitizeFolderParentsMap(JSON.parse(raw)) };
+  } catch {
+    return { exists: false, map: {} };
+  }
+}
+
+export function saveLocalFolderParents(notebooks: Notebook[]): {
+  map: Record<string, string>;
+  changed: boolean;
+} {
+  const map = buildFolderParentsMap(notebooks);
+  const serialized = JSON.stringify(map);
+  const changed = serialized !== lastSavedFolderParentsJson;
+  lastSavedFolderParentsJson = serialized;
+  try {
+    localStorage.setItem(FOLDER_PARENTS_KEY, serialized);
+  } catch {
+    // ignore storage quota errors
+  }
+  return { map, changed };
+}
+
+function applySavedFolderParents(
+  notebooks: Notebook[],
+  settingsParents?: unknown
+): Notebook[] {
+  const localState = loadLocalFolderParents();
+  const fallbackMap = localState.exists
+    ? localState.map
+    : sanitizeFolderParentsMap(settingsParents);
+  const hasFallback = Object.keys(fallbackMap).length > 0;
+  if (!hasFallback) return notebooks;
+
+  const validIds = new Set(notebooks.map((n) => n.id));
+  // Build provisional parent lookup to guard against cycles
+  const resolvedParent = new Map<string, string>();
+  for (const nb of notebooks) {
+    if (nb.parentId && nb.parentId !== nb.id && validIds.has(nb.parentId)) {
+      resolvedParent.set(nb.id, nb.parentId);
+    }
+  }
+
+  const wouldCycle = (childId: string, parentId: string): boolean => {
+    const seen = new Set<string>([childId]);
+    let cur: string | undefined = parentId;
+    while (cur) {
+      if (seen.has(cur)) return true;
+      seen.add(cur);
+      cur = resolvedParent.get(cur);
+    }
+    return false;
+  };
+
+  let restoredAny = false;
+  const result = notebooks.map((nb) => {
+    if (nb.parentId && nb.parentId !== nb.id && validIds.has(nb.parentId)) {
+      return nb;
+    }
+    const candidate = fallbackMap[nb.id];
+    if (candidate && candidate !== nb.id && validIds.has(candidate) && !wouldCycle(nb.id, candidate)) {
+      resolvedParent.set(nb.id, candidate);
+      restoredAny = true;
+      return { ...nb, parentId: candidate };
+    }
+    return nb;
+  });
+
+  if (restoredAny || !localState.exists) {
+    saveLocalFolderParents(result);
+  }
+  return result;
+}
 
 /**
  * Load notebooks, sections, pages, contents, and settings from local SQLite first,
@@ -46,14 +147,22 @@ export async function bootstrapLocalStorage(): Promise<BootstrapLocalResult> {
       const data = (await res.json()) as {
         hierarchy: LocalHierarchy | null;
         contents: Record<string, PageContentData>;
-        settings: Partial<AppPreferences> | null;
+        settings: (Partial<AppPreferences> & { folderParents?: Record<string, string> }) | null;
       };
 
+      const settingsParents = data.settings?.folderParents;
+
       if (data.hierarchy && data.hierarchy.workspaces.length > 0 && data.hierarchy.notebooks.length > 0) {
+        const restoredNotebooks = applySavedFolderParents(data.hierarchy.notebooks, settingsParents);
+        const restoredHierarchy: LocalHierarchy = {
+          ...data.hierarchy,
+          notebooks: restoredNotebooks,
+        };
+        lastSavedFolderParentsJson = JSON.stringify(buildFolderParentsMap(restoredNotebooks));
         // Keep IndexedDB mirror warm for instant offline fallback
-        void saveIdbHierarchy(LOCAL_SCOPE, data.hierarchy);
+        void saveIdbHierarchy(LOCAL_SCOPE, restoredHierarchy);
         return {
-          hierarchy: data.hierarchy,
+          hierarchy: restoredHierarchy,
           contents: data.contents || {},
           settings: data.settings || null,
           storageEngine: 'sqlite',
@@ -66,12 +175,18 @@ export async function bootstrapLocalStorage(): Promise<BootstrapLocalResult> {
         loadAllIdbPageContents(),
       ]);
       if (idbHierarchy && idbHierarchy.workspaces.length > 0 && idbHierarchy.notebooks.length > 0) {
-        void syncHierarchyToSqlite(idbHierarchy);
+        const restoredNotebooks = applySavedFolderParents(idbHierarchy.notebooks, settingsParents);
+        const restoredHierarchy: LocalHierarchy = {
+          ...idbHierarchy,
+          notebooks: restoredNotebooks,
+        };
+        lastSavedFolderParentsJson = JSON.stringify(buildFolderParentsMap(restoredNotebooks));
+        void syncHierarchyToSqlite(restoredHierarchy);
         for (const content of Object.values(idbContents)) {
           void syncPageToSqlite(content);
         }
         return {
-          hierarchy: idbHierarchy,
+          hierarchy: restoredHierarchy,
           contents: idbContents,
           settings: data.settings || null,
           storageEngine: 'sqlite',
@@ -93,8 +208,19 @@ export async function bootstrapLocalStorage(): Promise<BootstrapLocalResult> {
     loadIdbHierarchy(LOCAL_SCOPE),
     loadAllIdbPageContents(),
   ]);
+  const restoredIdbHierarchy = idbHierarchy
+    ? {
+        ...idbHierarchy,
+        notebooks: applySavedFolderParents(idbHierarchy.notebooks),
+      }
+    : null;
+  if (restoredIdbHierarchy) {
+    lastSavedFolderParentsJson = JSON.stringify(
+      buildFolderParentsMap(restoredIdbHierarchy.notebooks)
+    );
+  }
   return {
-    hierarchy: idbHierarchy,
+    hierarchy: restoredIdbHierarchy,
     contents: idbContents,
     settings: null,
     storageEngine: 'indexeddb',
@@ -107,6 +233,7 @@ async function syncHierarchyToSqlite(data: LocalHierarchy): Promise<void> {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
+      keepalive: true,
     });
   } catch {
     // IndexedDB already persisted locally; SQLite will sync on next write
@@ -125,13 +252,24 @@ async function syncPageToSqlite(content: PageContentData): Promise<void> {
   }
 }
 
-export function persistHierarchy(data: LocalHierarchy): void {
+export function persistHierarchy(data: LocalHierarchy, immediate = false): {
+  folderParentsChanged: boolean;
+} {
+  const { changed: folderParentsChanged } = saveLocalFolderParents(data.notebooks);
   void saveIdbHierarchy(LOCAL_SCOPE, data);
-  if (hierarchySyncTimer !== null) clearTimeout(hierarchySyncTimer);
-  hierarchySyncTimer = window.setTimeout(() => {
+  if (hierarchySyncTimer !== null) {
+    clearTimeout(hierarchySyncTimer);
     hierarchySyncTimer = null;
+  }
+  if (immediate || folderParentsChanged) {
     void syncHierarchyToSqlite(data);
-  }, 180);
+  } else {
+    hierarchySyncTimer = window.setTimeout(() => {
+      hierarchySyncTimer = null;
+      void syncHierarchyToSqlite(data);
+    }, 180);
+  }
+  return { folderParentsChanged };
 }
 
 export function persistPageContentLocal(content: PageContentData, immediate = false): void {
@@ -167,10 +305,14 @@ export function persistSettingsLocal(prefs: AppPreferences, immediate = false): 
     settingsSyncTimer = null;
   }
   const send = () => {
+    const localParents = loadLocalFolderParents();
+    const payload = localParents.exists
+      ? { ...prefs, folderParents: localParents.map }
+      : prefs;
     void fetch('/api/storage/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(prefs),
+      body: JSON.stringify(payload),
       keepalive: true,
     }).catch(() => {});
   };
