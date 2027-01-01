@@ -9,6 +9,7 @@ import {
   Download,
   Eraser,
   Grid3X3,
+  GripVertical,
   Highlighter,
   Image as ImageIcon,
   Keyboard,
@@ -66,16 +67,73 @@ const MANUAL_SHAPES: Array<{ id: ShapeType; label: string }> = [
 
 const QUICK_NGON_SIDES = [5, 6, 7, 8, 10, 12];
 
-const DEFAULT_SWATCH_PALETTE = [
+const CUSTOM_SLOTS_STORAGE_KEY = 'wboard_custom_slots_v1';
+const DOCK_POS_STORAGE_KEY = 'wboard_dock_pos_v1';
+
+// First 5 circles are PERMANENT (Black, White + 3 most-used drawing colors).
+// None can be overwritten; selecting one lets the user adjust brightness of the active color.
+const PERMANENT_SWATCHES = [
   '#141414',
-  '#EF4444',
-  '#FF9E00',
-  '#EAB308',
-  '#16A34A',
-  '#0284C7',
-  '#7C3AED',
   '#FFFFFF',
+  '#38BDF8',
+  '#EF4444',
+  '#EAB308',
+] as const;
+
+// Last 3 circles are the ONLY user-customizable slots (slot 0 is the default target for HEX/RGB edits).
+const DEFAULT_CUSTOM_SLOTS: [string, string, string] = [
+  '#16A34A',
+  '#FF9E00',
+  '#7C3AED',
 ];
+
+function loadCustomSlots(): [string, string, string] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_SLOTS_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_CUSTOM_SLOTS] as [string, string, string];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length === 3) {
+      return [
+        typeof parsed[0] === 'string' && parsed[0].startsWith('#') ? parsed[0].toUpperCase() : DEFAULT_CUSTOM_SLOTS[0],
+        typeof parsed[1] === 'string' && parsed[1].startsWith('#') ? parsed[1].toUpperCase() : DEFAULT_CUSTOM_SLOTS[1],
+        typeof parsed[2] === 'string' && parsed[2].startsWith('#') ? parsed[2].toUpperCase() : DEFAULT_CUSTOM_SLOTS[2],
+      ];
+    }
+    return [...DEFAULT_CUSTOM_SLOTS] as [string, string, string];
+  } catch {
+    return [...DEFAULT_CUSTOM_SLOTS] as [string, string, string];
+  }
+}
+
+function saveCustomSlots(slots: [string, string, string]) {
+  try {
+    localStorage.setItem(CUSTOM_SLOTS_STORAGE_KEY, JSON.stringify(slots));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadDockOffset(): { x: number; y: number } {
+  try {
+    const raw = localStorage.getItem(DOCK_POS_STORAGE_KEY);
+    if (!raw) return { x: 0, y: 0 };
+    const parsed = JSON.parse(raw);
+    if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+      return { x: parsed.x, y: parsed.y };
+    }
+    return { x: 0, y: 0 };
+  } catch {
+    return { x: 0, y: 0 };
+  }
+}
+
+function saveDockOffset(offset: { x: number; y: number }) {
+  try {
+    localStorage.setItem(DOCK_POS_STORAGE_KEY, JSON.stringify(offset));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -485,19 +543,19 @@ const StrokeLivePreview: React.FC<{
 };
 
 /**
- * Interactive 2D Gradient Color Spectrum Palette Card matching the design mockup:
- * - Smooth 2D color spectrum canvas (X = hue, Y = saturation/tone)
- * - Row of 8 circular color swatches
- * - Horizontal lightness/value slider beneath the swatches
- * - Side-by-side Hex Code & RGB Code editors
+ * Interactive 2D Fixed HSL Color Spectrum Palette Card:
+ * - Fixed vivid 2D HSL spectrum canvas (X = Hue 0..360, Y = Saturation 96..8 at constant L=50)
+ *   so selecting dark, light, or pastel colors NEVER washes out or darkens the spectrum.
+ * - Bottom row: 5 PERMANENT swatches (Black, White, Blue, Red, Yellow — brightness adjustable for active color)
+ *   + subtle divider + 3 permanent user-customizable slots (slot 1 is the default target for HEX/RGB inputs).
+ * - Horizontal lightness slider beneath the swatches + Hex / RGB code editors.
  */
 const ColorPalettePopupCard: React.FC<{
   color: string;
-  recentColors: string[];
-  favoriteColors: string[];
   onChangeColor: (hex: string) => void;
   onToggleFavoriteColor: (hex: string) => void;
-}> = ({ color, recentColors, favoriteColors, onChangeColor, onToggleFavoriteColor }) => {
+  favoriteColors: string[];
+}> = ({ color, favoriteColors, onChangeColor, onToggleFavoriteColor }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const draggingRef = useRef(false);
 
@@ -512,6 +570,8 @@ const ColorPalettePopupCard: React.FC<{
     return `${r}, ${g}, ${b}`;
   });
   const [editingField, setEditingField] = useState<'none' | 'hex' | 'rgb'>('none');
+  const [customSlots, setCustomSlots] = useState<[string, string, string]>(() => loadCustomSlots());
+  const [editingSlotIdx, setEditingSlotIdx] = useState<0 | 1 | 2 | null>(null);
 
   useEffect(() => {
     const upper = color.toUpperCase();
@@ -528,7 +588,7 @@ const ColorPalettePopupCard: React.FC<{
     }));
   }, [color, editingField]);
 
-  // Draw the smooth 2D spectrum (X = Hue 0..360, Y = Saturation 100..8 at current lightness)
+  // Draw the 2D HSL spectrum ONCE at fixed L=50 so selecting black/white/pastel never shifts the palette
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -538,16 +598,15 @@ const ColorPalettePopupCard: React.FC<{
     const h = canvas.height;
     const img = ctx.createImageData(w, h);
     const data = img.data;
-    const baseL = clamp(hsl.l, 12, 92);
+    const fixedL = 50;
 
     for (let y = 0; y < h; y++) {
       const ty = y / Math.max(1, h - 1);
-      // Top is vivid rich saturation, bottom transitions toward softer / cooler hues
-      const sat = clamp(96 - ty * 82, 8, 100);
+      const sat = clamp(96 - ty * 88, 8, 96);
       for (let x = 0; x < w; x++) {
         const tx = x / Math.max(1, w - 1);
         const hue = tx * 360;
-        const { r, g, b } = hslToRgb(hue, sat, baseL);
+        const { r, g, b } = hslToRgb(hue, sat, fixedL);
         const idx = (y * w + x) * 4;
         data[idx] = r;
         data[idx + 1] = g;
@@ -556,13 +615,33 @@ const ColorPalettePopupCard: React.FC<{
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, [hsl.l]);
+  }, []);
+
+  const updateCustomSlot = (slotIdx: 0 | 1 | 2, hex: string) => {
+    const up = hex.toUpperCase();
+    setCustomSlots((prev) => {
+      const next: [string, string, string] = [...prev] as [string, string, string];
+      next[slotIdx] = up;
+      saveCustomSlots(next);
+      return next;
+    });
+  };
+
+  const applySelectedHex = (hex: string, targetSlotOverride?: 0 | 1 | 2 | null) => {
+    const up = hex.toUpperCase();
+    lastEmittedRef.current = up;
+    onChangeColor(up);
+    const slotToUpdate =
+      targetSlotOverride !== undefined ? targetSlotOverride : editingSlotIdx;
+    if (slotToUpdate !== null) {
+      updateCustomSlot(slotToUpdate, up);
+    }
+  };
 
   const emitHsl = (next: { h: number; s: number; l: number }) => {
     setHsl(next);
     const hex = hslToHex(next.h, next.s, next.l);
-    lastEmittedRef.current = hex;
-    onChangeColor(hex);
+    applySelectedHex(hex);
   };
 
   const pickFromCanvas = (clientX: number, clientY: number) => {
@@ -572,27 +651,11 @@ const ColorPalettePopupCard: React.FC<{
     const tx = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
     const ty = clamp((clientY - rect.top) / Math.max(1, rect.height), 0, 1);
     const nextH = tx * 360;
-    const nextS = clamp(96 - ty * 82, 8, 100);
-    const nextL = clamp(hsl.l, 12, 92);
+    const nextS = clamp(96 - ty * 88, 8, 96);
+    // If previous color was extreme black/white, jump to vivid mid lightness so clicks match the spectrum
+    const nextL = hsl.l < 14 || hsl.l > 88 ? 50 : hsl.l;
     emitHsl({ h: nextH, s: nextS, l: nextL });
   };
-
-  // Build 8 clean circular swatches combining favorites, recent, and defaults
-  const swatches = useMemo(() => {
-    const list: string[] = [];
-    const seen = new Set<string>();
-    const add = (hex: string) => {
-      const up = hex.toUpperCase();
-      if (!seen.has(up) && list.length < 8) {
-        seen.add(up);
-        list.push(up);
-      }
-    };
-    favoriteColors.forEach(add);
-    recentColors.forEach(add);
-    DEFAULT_SWATCH_PALETTE.forEach(add);
-    return list;
-  }, [favoriteColors, recentColors]);
 
   const isFav = favoriteColors.some((c) => c.toUpperCase() === color.toUpperCase());
   const supportsEyeDropper = typeof window !== 'undefined' && 'EyeDropper' in window;
@@ -604,7 +667,12 @@ const ColorPalettePopupCard: React.FC<{
     if (!win.EyeDropper) return;
     try {
       const res = await new win.EyeDropper().open();
-      if (res?.sRGBHex) onChangeColor(res.sRGBHex.toUpperCase());
+      if (res?.sRGBHex) {
+        const up = res.sRGBHex.toUpperCase();
+        const { r, g, b } = hexToRgb(up);
+        setHsl(rgbToHsl(r, g, b));
+        applySelectedHex(up, editingSlotIdx ?? 0);
+      }
     } catch {
       // cancelled
     }
@@ -621,7 +689,11 @@ const ColorPalettePopupCard: React.FC<{
               .map((c) => c + c)
               .join('')
           : clean;
-      onChangeColor(`#${full.toUpperCase()}`);
+      const up = `#${full.toUpperCase()}`;
+      const { r, g, b } = hexToRgb(up);
+      setHsl(rgbToHsl(r, g, b));
+      // HEX edits always update the selected custom slot, or default to the FIRST of the last 3 slots (index 0)
+      applySelectedHex(up, editingSlotIdx ?? 0);
     } else {
       setHexDraft(color.toUpperCase());
     }
@@ -634,7 +706,11 @@ const ColorPalettePopupCard: React.FC<{
       .map((s) => Number(s))
       .filter((n) => Number.isFinite(n));
     if (parts.length >= 3) {
-      onChangeColor(rgbToHex(parts[0], parts[1], parts[2]));
+      const up = rgbToHex(parts[0], parts[1], parts[2]);
+      const { r, g, b } = hexToRgb(up);
+      setHsl(rgbToHsl(r, g, b));
+      // RGB edits always update the selected custom slot, or default to the FIRST of the last 3 slots (index 0)
+      applySelectedHex(up, editingSlotIdx ?? 0);
     } else {
       const { r, g, b } = hexToRgb(color);
       setRgbDraft(`${r}, ${g}, ${b}`);
@@ -642,15 +718,15 @@ const ColorPalettePopupCard: React.FC<{
   };
 
   const reticleX = clamp((hsl.h / 360) * 100, 2, 98);
-  const reticleY = clamp(((96 - hsl.s) / 82) * 100, 4, 96);
+  const reticleY = clamp(((96 - hsl.s) / 88) * 100, 4, 96);
 
   return (
-    <div className="w-[276px] p-3 rounded-2xl th-dock-popup space-y-3 select-none">
-      {/* 2D Spectrum Canvas */}
+    <div className="w-[280px] p-3 rounded-2xl th-dock-popup space-y-3 select-none">
+      {/* Fixed 2D HSL Spectrum Canvas */}
       <div className="relative w-full h-[142px] rounded-xl overflow-hidden border border-th-border/80 cursor-crosshair">
         <canvas
           ref={canvasRef}
-          width={252}
+          width={256}
           height={142}
           className="w-full h-full block"
           onPointerDown={(e) => {
@@ -668,6 +744,7 @@ const ColorPalettePopupCard: React.FC<{
             if (!draggingRef.current) return;
             e.stopPropagation();
             draggingRef.current = false;
+            pickFromCanvas(e.clientX, e.clientY);
           }}
           onPointerCancel={() => {
             draggingRef.current = false;
@@ -711,27 +788,91 @@ const ColorPalettePopupCard: React.FC<{
         </div>
       </div>
 
-      {/* 8 Circular Swatches Row */}
-      <div className="grid grid-cols-8 gap-1.5 items-center">
-        {swatches.map((hex) => {
-          const active = hex.toUpperCase() === color.toUpperCase();
-          return (
-            <button
-              key={hex}
-              type="button"
-              onClick={() => onChangeColor(hex)}
-              title={hex}
-              aria-label={`Color ${hex}`}
-              className={`w-6 h-6 rounded-full border transition-transform hover:scale-110 ${
-                active
-                  ? 'ring-2 ring-th-accent ring-offset-2 ring-offset-th-surface border-th-border-strong scale-105'
-                  : 'border-th-border-strong/70'
-              }`}
-              style={{ backgroundColor: hex }}
-            />
-          );
-        })}
+      {/* Bottom Swatch Row: 5 Permanent Colors + 3 Custom User Slots */}
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5">
+          {PERMANENT_SWATCHES.map((hex) => {
+            const active = editingSlotIdx === null && hex.toUpperCase() === color.toUpperCase();
+            return (
+              <button
+                key={`perm-${hex}`}
+                type="button"
+                onClick={() => {
+                  setEditingSlotIdx(null);
+                  const { r, g, b } = hexToRgb(hex);
+                  setHsl(rgbToHsl(r, g, b));
+                  lastEmittedRef.current = hex.toUpperCase();
+                  onChangeColor(hex);
+                }}
+                title={`${hex} (permanent — adjust brightness with slider)`}
+                aria-label={`Permanent color ${hex}`}
+                className={`w-6 h-6 rounded-full border transition-transform hover:scale-110 shrink-0 ${
+                  active
+                    ? 'ring-2 ring-th-accent ring-offset-2 ring-offset-th-surface border-th-border-strong scale-105'
+                    : 'border-th-border-strong/80'
+                }`}
+                style={{ backgroundColor: hex }}
+              />
+            );
+          })}
+        </div>
+
+        <span className="w-px h-5 bg-th-border shrink-0" aria-hidden="true" />
+
+        <div className="flex items-center gap-1.5">
+          {customSlots.map((hex, idx) => {
+            const slotIdx = idx as 0 | 1 | 2;
+            const isEditingSlot = editingSlotIdx === slotIdx;
+            const active = isEditingSlot || (editingSlotIdx === null && hex.toUpperCase() === color.toUpperCase());
+            return (
+              <button
+                key={`slot-${slotIdx}`}
+                type="button"
+                onClick={() => {
+                  if (isEditingSlot) {
+                    setEditingSlotIdx(null);
+                    return;
+                  }
+                  setEditingSlotIdx(slotIdx);
+                  const { r, g, b } = hexToRgb(hex);
+                  setHsl(rgbToHsl(r, g, b));
+                  lastEmittedRef.current = hex.toUpperCase();
+                  onChangeColor(hex);
+                }}
+                title={
+                  slotIdx === 0
+                    ? `Custom slot 1 (default for HEX/RGB): ${hex} — click to edit`
+                    : `Custom slot ${slotIdx + 1}: ${hex} — click to edit`
+                }
+                aria-label={`Custom color slot ${slotIdx + 1}`}
+                aria-pressed={isEditingSlot}
+                className={`relative w-6 h-6 rounded-full border transition-transform hover:scale-110 shrink-0 ${
+                  isEditingSlot
+                    ? 'ring-2 ring-th-fg ring-offset-2 ring-offset-th-surface border-th-border-strong scale-110'
+                    : active
+                    ? 'ring-2 ring-th-accent ring-offset-2 ring-offset-th-surface border-th-border-strong scale-105'
+                    : 'border-dashed border-th-border-strong'
+                }`}
+                style={{ backgroundColor: hex }}
+              />
+            );
+          })}
+        </div>
       </div>
+
+      {/* Inline Custom Slot Save Indicator */}
+      {editingSlotIdx !== null && (
+        <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-th-surface-2 border border-th-border text-[10px] font-medium text-th-fg">
+          <span>Editing custom slot {editingSlotIdx + 1}</span>
+          <button
+            type="button"
+            onClick={() => setEditingSlotIdx(null)}
+            className="px-1.5 py-0.5 rounded bg-th-accent text-th-accent-fg font-semibold hover:bg-th-accent-hover transition-colors"
+          >
+            Done
+          </button>
+        </div>
+      )}
 
       {/* Horizontal Lightness / Tone Slider */}
       <div className="px-0.5 flex items-center">
@@ -745,7 +886,7 @@ const ColorPalettePopupCard: React.FC<{
           aria-label="Color brightness"
           className="w-full h-1.5 rounded-full cursor-pointer accent-th-fg"
           style={{
-            background: `linear-gradient(to right, #0D0D0D, ${hslToHex(hsl.h, Math.max(hsl.s, 45), 50)}, #FFFFFF)`,
+            background: `linear-gradient(to right, #0A0A0A, ${hslToHex(hsl.h, Math.max(hsl.s, 50), 50)}, #FFFFFF)`,
           }}
         />
       </div>
@@ -929,10 +1070,91 @@ export const ModernBoardChrome: React.FC<ModernBoardChromeProps> = React.memo(({
   const [coffeeModalOpen, setCoffeeModalOpen] = useState(false);
   const [upiCopied, setUpiCopied] = useState(false);
   const [sidesDraft, setSidesDraft] = useState(String(polygonConfig.sides));
+  const [dockOffset, setDockOffset] = useState<{ x: number; y: number }>(() => loadDockOffset());
+  const dockBarRef = useRef<HTMLDivElement | null>(null);
+  const dockDragRef = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+  } | null>(null);
 
   useEffect(() => {
     setSidesDraft(String(polygonConfig.sides));
   }, [polygonConfig.sides]);
+
+  useEffect(() => {
+    const clampOnResize = () => {
+      const bar = dockBarRef.current;
+      const barW = bar?.offsetWidth || 520;
+      const baseLeft = window.innerWidth >= 640 ? 56 : 20;
+      const minX = -baseLeft + 8;
+      const maxX = Math.max(minX, window.innerWidth - baseLeft - barW - 8);
+      const minY = -(window.innerHeight - 110);
+      const maxY = 8;
+      setDockOffset((prev) => {
+        const nx = clamp(prev.x, minX, maxX);
+        const ny = clamp(prev.y, minY, maxY);
+        if (nx === prev.x && ny === prev.y) return prev;
+        saveDockOffset({ x: nx, y: ny });
+        return { x: nx, y: ny };
+      });
+    };
+    window.addEventListener('resize', clampOnResize);
+    return () => window.removeEventListener('resize', clampOnResize);
+  }, []);
+
+  const handleDockDragStart = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const bar = dockBarRef.current;
+    const barW = bar?.offsetWidth || 520;
+    const baseLeft = window.innerWidth >= 640 ? 56 : 20;
+    const minX = -baseLeft + 8;
+    const maxX = Math.max(minX, window.innerWidth - baseLeft - barW - 8);
+    const minY = -(window.innerHeight - 110);
+    const maxY = 8;
+    dockDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: dockOffset.x,
+      origY: dockOffset.y,
+      minX,
+      maxX,
+      minY,
+      maxY,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleDockDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dockDragRef.current;
+    if (!drag) return;
+    e.stopPropagation();
+    const nx = clamp(drag.origX + (e.clientX - drag.startX), drag.minX, drag.maxX);
+    const ny = clamp(drag.origY + (e.clientY - drag.startY), drag.minY, drag.maxY);
+    setDockOffset({ x: nx, y: ny });
+  };
+
+  const handleDockDragEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dockDragRef.current) return;
+    e.stopPropagation();
+    dockDragRef.current = null;
+    setDockOffset((latest) => {
+      saveDockOffset(latest);
+      return latest;
+    });
+  };
+
+  const handleResetDockOffset = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const zero = { x: 0, y: 0 };
+    setDockOffset(zero);
+    saveDockOffset(zero);
+  };
 
   const themeDef = getThemeDefinition(theme);
   const darkTheme = isDarkTheme(theme);
@@ -1064,9 +1286,10 @@ export const ModernBoardChrome: React.FC<ModernBoardChromeProps> = React.memo(({
         <div />
       </div>
 
-      {/* BOTTOM-LEFT: FLOATING TOOL & MENU BAR + ANIMATED UPWARD POPUPS */}
+      {/* BOTTOM-LEFT: DRAGGABLE FLOATING TOOL & MENU BAR + ANIMATED UPWARD POPUPS */}
       <div
-        className="pointer-events-none absolute bottom-5 left-5 sm:left-14 z-30 flex flex-col items-start gap-3 max-w-[calc(100vw-276px)] select-none"
+        className="pointer-events-none absolute bottom-5 left-5 sm:left-14 z-30 flex flex-col items-start gap-3 max-w-[calc(100vw-276px)] select-none will-change-transform"
+        style={{ transform: `translate3d(${dockOffset.x}px, ${dockOffset.y}px, 0)` }}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Animated Upward Popup Card above Tool Bar */}
@@ -1084,7 +1307,6 @@ export const ModernBoardChrome: React.FC<ModernBoardChromeProps> = React.memo(({
               {activePopup === 'color' && (
                 <ColorPalettePopupCard
                   color={color}
-                  recentColors={recentColors}
                   favoriteColors={favoriteColors}
                   onChangeColor={onChangeColor}
                   onToggleFavoriteColor={onToggleFavoriteColor}
@@ -1480,7 +1702,7 @@ export const ModernBoardChrome: React.FC<ModernBoardChromeProps> = React.memo(({
                   <div className="pt-2 border-t border-th-border space-y-1.5">
                     <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-th-muted">
                       <span>Inside Design</span>
-                      <span className="normal-case text-[10px] text-th-accent">
+                      <span className="normal-case text-[10px] font-semibold text-th-fg">
                         {shapeFillPattern === 'hatch'
                           ? 'Hatching'
                           : shapeFillPattern === 'cross-hatch'
@@ -1679,8 +1901,25 @@ export const ModernBoardChrome: React.FC<ModernBoardChromeProps> = React.memo(({
           )}
         </AnimatePresence>
 
-        {/* Bottom-Left Floating Tool Bar */}
-        <div className="pointer-events-auto th-dock rounded-xl px-2 py-1.5 flex items-center gap-1 overflow-x-auto max-w-full">
+        {/* Bottom-Left Floating Tool Bar (draggable via left grip handle) */}
+        <div
+          ref={dockBarRef}
+          className="pointer-events-auto th-dock rounded-xl pl-1 pr-2 py-1.5 flex items-center gap-1 overflow-x-auto max-w-full"
+        >
+          <button
+            type="button"
+            onPointerDown={handleDockDragStart}
+            onPointerMove={handleDockDragMove}
+            onPointerUp={handleDockDragEnd}
+            onPointerCancel={handleDockDragEnd}
+            onDoubleClick={handleResetDockOffset}
+            title="Drag to move toolbar (double-click to reset)"
+            aria-label="Drag to move toolbar"
+            className="h-9 w-5 rounded-md flex items-center justify-center text-[var(--th-dock-muted)] hover:text-[var(--th-dock-fg)] hover:bg-[var(--th-dock-hover)] cursor-grab active:cursor-grabbing shrink-0 touch-none"
+          >
+            <GripVertical className="w-3.5 h-3.5" />
+          </button>
+
           {/* Separate Color Swatch Button (leftmost, aligned with the Color Palette Popup) */}
           <button
             type="button"
@@ -1989,7 +2228,7 @@ export const ModernBoardChrome: React.FC<ModernBoardChromeProps> = React.memo(({
                   Updates
                 </span>
                 {hasUpdateAvailable ? (
-                  <span className="text-[11px] tabular-nums font-medium text-th-accent">
+                  <span className="text-[11px] tabular-nums font-semibold text-th-fg underline decoration-th-accent underline-offset-2">
                     {updateVersionLabel ? `v${updateVersionLabel}` : 'New'}
                   </span>
                 ) : (

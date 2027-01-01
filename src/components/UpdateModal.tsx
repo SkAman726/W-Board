@@ -196,7 +196,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({
                 <div className="space-y-2 rounded-xl bg-th-surface-2 border border-th-border p-3.5">
                   <div className="flex items-center justify-between text-[11px] font-medium text-th-fg">
                     <span className="truncate pr-2">{progress.message}</span>
-                    <span className="font-sans tabular-nums text-th-accent shrink-0">
+                    <span className="font-sans tabular-nums font-semibold text-th-fg shrink-0">
                       {progress.percent}%
                       {progress.totalBytes
                         ? ` · ${formatBytes(progress.receivedBytes)} / ${formatBytes(progress.totalBytes)}`

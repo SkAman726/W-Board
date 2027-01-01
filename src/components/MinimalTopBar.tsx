@@ -518,7 +518,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                 <div className="pt-2 border-t border-th-border space-y-1.5">
                   <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-th-muted">
                     <span>Inside Design</span>
-                    <span className="normal-case text-[10px] text-th-accent">
+                    <span className="normal-case text-[10px] font-semibold text-th-fg">
                       {shapeFillPattern === 'hatch'
                         ? 'Hatching'
                         : shapeFillPattern === 'cross-hatch'
@@ -887,7 +887,7 @@ export const MinimalTopBar: React.FC<MinimalTopBarProps> = React.memo(({
                     Updates
                   </span>
                   {hasUpdateAvailable ? (
-                    <span className="text-[11px] font-sans tabular-nums font-medium text-th-accent">
+                    <span className="text-[11px] font-sans tabular-nums font-semibold text-th-fg underline decoration-th-accent underline-offset-2">
                       {updateVersionLabel ? `v${updateVersionLabel}` : 'New'}
                     </span>
                   ) : (

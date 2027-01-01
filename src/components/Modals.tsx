@@ -464,7 +464,7 @@ export const ShortcutsModal: React.FC<{
           <button
             type="button"
             onClick={() => onChangeShortcuts(DEFAULT_SHORTCUTS)}
-            className="text-th-accent hover:underline whitespace-nowrap shrink-0"
+            className="font-semibold text-th-fg underline decoration-th-accent underline-offset-2 hover:opacity-80 whitespace-nowrap shrink-0"
           >
             Reset
           </button>

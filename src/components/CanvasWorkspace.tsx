@@ -206,6 +206,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textLayerRef = useRef<HTMLDivElement | null>(null);
+  const lastCursorRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const highlighterBufferRef = useRef<{
     canvas: HTMLCanvasElement | OffscreenCanvas;
     ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -438,17 +440,18 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     spatialIndexRef.current.rebuildFromPage(content);
   }, [content]);
 
-  // Layer 1: Paper & Grid Background (reuses GPU backing buffer across scroll/pan frames)
+  // Layer 1: Paper & Grid Background (native DPR for crisp, low-latency desktop rendering)
   const redrawBackground = useCallback(() => {
     const canvas = bgCanvasRef.current;
     if (!canvas) return;
     const { width, height } = canvasSizeRef.current;
-    const dpr = Math.min(2.5, Math.max(window.devicePixelRatio || 1, 2));
+    const dpr = Math.min(2, Math.max(window.devicePixelRatio || 1, 1));
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
+      bgCtxRef.current = canvas.getContext('2d', { alpha: false });
     }
     if (!bgCtxRef.current || bgCtxRef.current.canvas !== canvas) {
       bgCtxRef.current = canvas.getContext('2d', { alpha: false });
@@ -469,10 +472,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     if (!canvas) return;
     const { width, height } = canvasSizeRef.current;
     const mode = renderingModeRef.current;
-    const dpr = Math.min(2.5, Math.max(window.devicePixelRatio || 1, 2));
+    const dpr = Math.min(2, Math.max(window.devicePixelRatio || 1, 1));
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
+    const resized = canvas.width !== targetW || canvas.height !== targetH;
+    if (resized) {
       canvas.width = targetW;
       canvas.height = targetH;
     }
@@ -482,8 +486,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     const ctx = committedCtxRef.current;
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    if (resized) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
 
     // Reuse OffscreenCanvas (hardware-friendly) or HTMLCanvasElement buffer across redraws
     if (!highlighterBufferRef.current || highlighterBufferModeRef.current !== mode) {
@@ -546,28 +552,50 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     if (!canvas) return;
 
     const { width, height } = canvasSizeRef.current;
-    const dpr = Math.min(2.5, Math.max(window.devicePixelRatio || 1, 2));
+    const dpr = Math.min(2, Math.max(window.devicePixelRatio || 1, 1));
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
+    const resized = canvas.width !== targetW || canvas.height !== targetH;
+    if (resized) {
       canvas.width = targetW;
       canvas.height = targetH;
+      lastCursorRectRef.current = null;
     }
     if (!activeCtxRef.current || activeCtxRef.current.canvas !== canvas) {
       activeCtxRef.current =
         canvas.getContext('2d', { alpha: true }) || canvas.getContext('2d');
+      if (activeCtxRef.current) {
+        activeCtxRef.current.imageSmoothingEnabled = true;
+        activeCtxRef.current.imageSmoothingQuality = 'medium';
+      }
     }
     const ctx = activeCtxRef.current;
     if (!ctx) return;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.clearRect(0, 0, width, height);
 
     const vp = viewportRef.current;
     const now = performance.now();
     const style = toolStyleRef.current;
+
+    const isPureHoverFrame =
+      !activeStrokeRef.current &&
+      !snappedShapePreviewRef.current &&
+      !manualShapeRef.current &&
+      !activeLaserRef.current &&
+      laserTrailsRef.current.length === 0 &&
+      lassoPointsRef.current.length === 0 &&
+      selectedRefsRef.current.length === 0 &&
+      !(shapeDebugModeRef.current && debugOverlayRef.current);
+
+    if (isPureHoverFrame && lastCursorRectRef.current && !resized) {
+      const prevRect = lastCursorRectRef.current;
+      ctx.clearRect(prevRect.x, prevRect.y, prevRect.w, prevRect.h);
+      lastCursorRectRef.current = null;
+    } else {
+      ctx.clearRect(0, 0, width, height);
+      lastCursorRectRef.current = null;
+    }
 
     ctx.save();
     ctx.translate(vp.x, vp.y);
@@ -843,6 +871,24 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         ctx.stroke();
         ctx.restore();
       }
+
+      // Record screen-space bounding box of cursor preview for ultra-fast dirty-rect clears
+      if (isPureHoverFrame) {
+        const sx = cx * vp.scale + vp.x;
+        const sy = cy * vp.scale + vp.y;
+        const previewR = activeEraseCursorMode
+          ? Math.max(8, curEraserSize * vp.scale)
+          : curTool === 'highlighter'
+            ? Math.max(12, Math.max(8, toolSize * vp.scale) * 0.7)
+            : Math.max(8, toolSize * vp.scale * 0.6 + 4);
+        const pad = previewR + 8;
+        lastCursorRectRef.current = {
+          x: Math.max(0, Math.floor(sx - pad)),
+          y: Math.max(0, Math.floor(sy - pad)),
+          w: Math.ceil(pad * 2),
+          h: Math.ceil(pad * 2),
+        };
+      }
     }
 
     ctx.restore();
@@ -899,10 +945,15 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     onViewportChangeRef.current(snapshot);
   }, []);
 
-  // Paint all 3 canvas layers synchronously in the same rAF frame (zero shear between paper, ink, and handles)
+  // Paint all 3 canvas layers + text DOM overlay synchronously in the same rAF frame (zero shear or bounce)
   const paintViewportFrame = useCallback(() => {
+    const vp = viewportRef.current;
+    if (textLayerRef.current) {
+      textLayerRef.current.style.transform = `translate3d(${vp.x}px, ${vp.y}px, 0) scale(${vp.scale})`;
+    }
     redrawBackground();
     redrawCommitted();
+    lastCursorRectRef.current = null;
     renderActiveFrame();
   }, [redrawBackground, redrawCommitted, renderActiveFrame]);
 
@@ -1513,8 +1564,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     const world = screenToWorld(e.clientX, e.clientY);
     cursorWorldRef.current = world;
 
-    // Update hover resize cursor when not actively drawing or transforming
+    // Update hover resize cursor only when objects are actually selected
     if (
+      selectedRefsRef.current.length > 0 &&
       !panStateRef.current &&
       !eraseSessionRef.current?.active &&
       !transformSessionRef.current &&
@@ -1537,6 +1589,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         hoveredHandleRef.current = validHover;
         setHoveredHandle(validHover);
       }
+    } else if (hoveredHandleRef.current !== null && selectedRefsRef.current.length === 0) {
+      hoveredHandleRef.current = null;
+      setHoveredHandle(null);
     }
 
     // 1. Panning (direct rAF repaint + throttled React sync for zero-jank dragging)
@@ -2217,7 +2272,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         className={`absolute inset-0 w-full h-full canvas-no-touch ${cursorClass}`}
       />
 
-      {/* Layer 4: Editable Rich Text Boxes */}
+      {/* Layer 4: Editable Rich Text Boxes (GPU-locked to canvas viewport transform) */}
       <TextBoxOverlay
         textBoxes={content.textBoxes}
         viewport={viewport}
@@ -2225,6 +2280,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         editingTextId={editingTextId}
         selectedTextIds={selectedTextIds}
         readOnly={false}
+        transformLayerRef={textLayerRef}
         onSelectText={(id) => onSelectionChange([{ kind: 'text', id }])}
         onStartEdit={(id) => {
           editingTextIdRef.current = id;

@@ -5,6 +5,7 @@ import {
   DEFAULT_DRAWING_SETTINGS,
   DEFAULT_PREFERENCES,
   DEFAULT_TOOL_SMOOTHNESS,
+  FONT_FAMILIES,
 } from './lib/defaults';
 import {
   ALL_DEFAULT_CANVAS_BGS,
@@ -194,6 +195,7 @@ export default function App() {
   const [activePageId, setActivePageId] = useState('');
   // Session-only defaults for newly created pages (reset automatically when the app restarts)
   const sessionPaperDefaultsRef = useRef<{ paperStyle?: PaperStyle; backgroundColor?: string }>({});
+  const homeActiveFolderRef = useRef<string | undefined>(undefined);
 
   // Page contents cache & infinite viewport
   const [contentsCache, setContentsCache] = useState<Record<string, PageContentData>>({});
@@ -988,24 +990,101 @@ export default function App() {
     }));
   }, []);
 
-  // --- Image Insertion ---
+  // --- Image & Text Clipboard Insertion (smart viewport-relative sizing) ---
+  const computeSmartImageSize = (natW: number, natH: number, vpScale: number) => {
+    const safeScale = Math.max(0.1, vpScale || 1);
+    const viewW = (window.innerWidth || 1280) / safeScale;
+    const viewH = (window.innerHeight || 720) / safeScale;
+    const maxW = Math.max(180, Math.min(960, viewW * 0.44));
+    const maxH = Math.max(140, Math.min(720, viewH * 0.52));
+    const safeW = Math.max(1, natW);
+    const safeH = Math.max(1, natH);
+    let fitScale = Math.min(maxW / safeW, maxH / safeH);
+    // Avoid blowing up tiny icons while still keeping small screenshots readable
+    if (fitScale > 1) {
+      const targetMin = Math.min(viewW * 0.2, viewH * 0.22);
+      const minScale = targetMin / Math.max(safeW, safeH);
+      fitScale = Math.max(1, Math.min(2, minScale, fitScale));
+    }
+    return {
+      width: Math.max(48, Math.round(safeW * fitScale)),
+      height: Math.max(48, Math.round(safeH * fitScale)),
+    };
+  };
+
+  const escapeHtmlText = (raw: string) =>
+    raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/\r\n|\r|\n/g, '<br/>');
+
+  const buildPastedTextBox = (
+    rawText: string,
+    pageBg: string,
+    vp: ViewportTransform,
+    zIndex: number
+  ): TextBoxObject => {
+    const safeScale = Math.max(0.1, vp.scale || 1);
+    const viewW = (window.innerWidth || 1280) / safeScale;
+    const viewH = (window.innerHeight || 720) / safeScale;
+    const lines = rawText.split(/\r\n|\r|\n/);
+    const maxLineChars = Math.max(1, ...lines.map((l) => l.length));
+    const fontSize = Math.round(Math.max(14, Math.min(26, 20 / Math.max(0.75, Math.min(1.5, safeScale)))));
+    const estimatedW = Math.max(180, Math.min(Math.max(280, viewW * 0.44), Math.round(maxLineChars * fontSize * 0.58 + 36)));
+    const charsPerLine = Math.max(18, Math.floor((estimatedW - 28) / (fontSize * 0.55)));
+    const totalWrappedLines = lines.reduce((sum, l) => sum + Math.max(1, Math.ceil(l.length / charsPerLine)), 0);
+    const estimatedH = Math.max(54, Math.min(Math.max(220, viewH * 0.55), Math.round(totalWrappedLines * fontSize * 1.48 + 24)));
+    const centerX = (-vp.x + (window.innerWidth || 1280) / 2) / safeScale;
+    const centerY = (-vp.y + (window.innerHeight || 720) / 2) / safeScale;
+    return {
+      id: makeId('text'),
+      x: Math.round(centerX - estimatedW / 2),
+      y: Math.round(centerY - estimatedH / 2),
+      width: estimatedW,
+      height: estimatedH,
+      rotation: 0,
+      htmlContent: escapeHtmlText(rawText),
+      plainText: rawText,
+      fontFamily: FONT_FAMILIES[0].value,
+      fontSize,
+      color: adaptInkColorForCanvas(color, pageBg),
+      backgroundColor: 'transparent',
+      align: 'left',
+      zIndex,
+    };
+  };
+
   const insertImagesAt = useCallback(
-    async (files: File[], worldX: number, worldY: number) => {
+    async (files: File[], worldX: number, worldY: number, options?: { smartCenter?: boolean }) => {
       if (!activePageId) return;
       let offset = 0;
       const added: ImageObject[] = [];
       let z = getMaxZIndex(activeContent);
+      const safeScale = Math.max(0.1, viewport.scale || 1);
+      const centerX = (-viewport.x + (window.innerWidth || 1280) / 2) / safeScale;
+      const centerY = (-viewport.y + (window.innerHeight || 720) / 2) / safeScale;
       for (const file of files) {
         try {
           const uploaded = await uploadImageAsset(file);
-          const maxW = 460;
-          const scale = uploaded.naturalWidth > maxW ? maxW / uploaded.naturalWidth : 1;
+          const { width, height } = options?.smartCenter
+            ? computeSmartImageSize(uploaded.naturalWidth, uploaded.naturalHeight, safeScale)
+            : (() => {
+                const maxW = 460;
+                const sc = uploaded.naturalWidth > maxW ? maxW / uploaded.naturalWidth : 1;
+                return {
+                  width: Math.round(uploaded.naturalWidth * sc),
+                  height: Math.round(uploaded.naturalHeight * sc),
+                };
+              })();
           added.push({
             id: makeId('img'),
-            x: worldX + offset,
-            y: worldY + offset,
-            width: Math.round(uploaded.naturalWidth * scale),
-            height: Math.round(uploaded.naturalHeight * scale),
+            x: options?.smartCenter ? Math.round(centerX - width / 2 + offset) : worldX + offset,
+            y: options?.smartCenter ? Math.round(centerY - height / 2 + offset) : worldY + offset,
+            width,
+            height,
             rotation: 0,
             assetUrl: uploaded.url,
             naturalWidth: uploaded.naturalWidth,
@@ -1028,10 +1107,27 @@ export default function App() {
         handleCommitContent(next, 'Insert Image');
         setSelectedRefs(added.map((im) => ({ kind: 'image', id: im.id })));
         setActiveTool('select');
-        notify(`Inserted ${added.length} image${added.length === 1 ? '' : 's'} — drag corners to resize`);
+        notify(`Pasted ${added.length} image${added.length === 1 ? '' : 's'} — drag corners to resize`);
       }
     },
-    [activePageId, activeContent, handleCommitContent, notify]
+    [activePageId, activeContent, viewport, handleCommitContent, notify]
+  );
+
+  const insertPastedText = useCallback(
+    (rawText: string) => {
+      if (!activePageId) return;
+      const pageBg = activePage?.backgroundColor || getThemeDefinition(prefs.theme).defaultCanvasBg;
+      const tb = buildPastedTextBox(rawText, pageBg, viewport, getMaxZIndex(activeContent) + 1);
+      const next: PageContentData = {
+        ...activeContent,
+        textBoxes: [...activeContent.textBoxes, tb],
+      };
+      handleCommitContent(next, 'Paste Text');
+      setSelectedRefs([{ kind: 'text', id: tb.id }]);
+      setActiveTool('select');
+      notify('Pasted text — double-click to edit');
+    },
+    [activePageId, activePage, activeContent, prefs.theme, viewport, color, handleCommitContent, notify]
   );
 
   // --- Selection Editing Operations ---
@@ -1238,6 +1334,11 @@ export default function App() {
         return;
       }
 
+      if (action === 'paste') {
+        // Let the native 'paste' event fire so OS clipboard images & text are readable
+        return;
+      }
+
       e.preventDefault();
       switch (action) {
         case 'undo':
@@ -1252,9 +1353,6 @@ export default function App() {
         case 'cut':
           copySelection();
           deleteSelection();
-          break;
-        case 'paste':
-          pasteObjects();
           break;
         case 'selectAll':
           setSelectedRefs([
@@ -1339,25 +1437,9 @@ export default function App() {
       }
     };
 
-    const onPaste = (e: ClipboardEvent) => {
-      const items = Array.from(e.clipboardData?.items || []);
-      const imgFiles = items
-        .filter((it) => it.type.startsWith('image/'))
-        .map((it) => it.getAsFile())
-        .filter((f): f is File => Boolean(f));
-      if (imgFiles.length > 0) {
-        e.preventDefault();
-        const wx = (-viewport.x + 200) / viewport.scale;
-        const wy = (-viewport.y + 140) / viewport.scale;
-        insertImagesAt(imgFiles, wx, wy);
-      }
-    };
-
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('paste', onPaste);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('paste', onPaste);
     };
   }, [
     activeView,
@@ -1367,15 +1449,12 @@ export default function App() {
     handleRedo,
     copySelection,
     deleteSelection,
-    pasteObjects,
     activeContent,
     persistPageContent,
     notify,
     handleSelectTool,
     zoomBy,
     zoomLocked,
-    viewport,
-    insertImagesAt,
   ]);
 
   // --- Hierarchy CRUD Handlers ---
@@ -1551,6 +1630,188 @@ export default function App() {
     setSelectedRefs([]);
     setActiveView('editor');
   };
+
+  const createHomeNoteWithPaste = useCallback(
+    async (payload: { imgFiles?: File[]; text?: string }) => {
+      const now = Date.now();
+      let nbId: string | undefined =
+        homeActiveFolderRef.current || activeNotebookId || notebooks[0]?.id;
+      let secId = sections.find((s) => s.notebookId === nbId)?.id;
+
+      if (!nbId) {
+        nbId = handleCreateHomeFolder('My Notes');
+      }
+      if (!secId && nbId) {
+        const newSec: Section = {
+          id: makeId('sec'),
+          notebookId: nbId,
+          ownerId: LOCAL_OWNER_ID,
+          name: 'Notes',
+          color: '#7F8C6A',
+          icon: '📐',
+          order: 0,
+          createdAt: now,
+          updatedAt: now,
+        };
+        secId = newSec.id;
+        setSections((prev) => [...prev, newSec]);
+      }
+      if (!nbId || !secId) return;
+
+      const bgColor =
+        sessionPaperDefaultsRef.current.backgroundColor ??
+        getThemeDefinition(prefs.theme).defaultCanvasBg;
+      const existingInNb = pages.filter((p) => p.notebookId === nbId && !p.deletedAt);
+      const pgId = makeId('page');
+      const baseVp: ViewportTransform = { x: 0, y: 0, scale: 1 };
+      const addedImages: ImageObject[] = [];
+      const addedTextBoxes: TextBoxObject[] = [];
+      let z = 0;
+
+      if (payload.imgFiles && payload.imgFiles.length > 0) {
+        let offset = 0;
+        const centerX = (window.innerWidth || 1280) / 2;
+        const centerY = (window.innerHeight || 720) / 2;
+        for (const file of payload.imgFiles) {
+          try {
+            const uploaded = await uploadImageAsset(file);
+            const { width, height } = computeSmartImageSize(
+              uploaded.naturalWidth,
+              uploaded.naturalHeight,
+              1
+            );
+            addedImages.push({
+              id: makeId('img'),
+              x: Math.round(centerX - width / 2 + offset),
+              y: Math.round(centerY - height / 2 + offset),
+              width,
+              height,
+              rotation: 0,
+              assetUrl: uploaded.url,
+              naturalWidth: uploaded.naturalWidth,
+              naturalHeight: uploaded.naturalHeight,
+              crop: { x: 0, y: 0, w: 1, h: 1 },
+              opacity: 1,
+              zIndex: ++z,
+            });
+            offset += 24;
+          } catch (err) {
+            console.error('Home clipboard image paste failed:', err);
+          }
+        }
+      }
+
+      if (payload.text && payload.text.trim()) {
+        addedTextBoxes.push(buildPastedTextBox(payload.text, bgColor, baseVp, ++z));
+      }
+
+      if (addedImages.length === 0 && addedTextBoxes.length === 0) {
+        notify('Nothing could be pasted from clipboard.');
+        return;
+      }
+
+      const titlePreview =
+        payload.text && payload.text.trim()
+          ? payload.text.trim().split(/\r\n|\r|\n/)[0].slice(0, 28)
+          : `Note ${existingInNb.length + 1}`;
+      const pg: PageMeta = {
+        id: pgId,
+        notebookId: nbId,
+        sectionId: secId,
+        ownerId: LOCAL_OWNER_ID,
+        title: titlePreview,
+        order: existingInNb.length,
+        pageMode: 'infinite',
+        pageSize: 'A4',
+        orientation: 'portrait',
+        paperStyle: sessionPaperDefaultsRef.current.paperStyle ?? 'blank',
+        backgroundColor: bgColor,
+        templateId: 'none',
+        lastViewport: baseVp,
+        lastOpenedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const newContent: PageContentData = {
+        pageId: pg.id,
+        strokes: [],
+        shapes: [],
+        textBoxes: addedTextBoxes,
+        images: addedImages,
+      };
+      setPages((prev) => [...prev, pg]);
+      setContentsCache((prev) => ({ ...prev, [pg.id]: newContent }));
+      persistPageContentLocal(newContent, true);
+      setActiveNotebookId(nbId);
+      setActiveSectionId(secId);
+      setActivePageId(pg.id);
+      setLastOpenedPageId(pg.id);
+      setViewport(baseVp);
+      setSelectedRefs([
+        ...addedImages.map((im) => ({ kind: 'image' as const, id: im.id })),
+        ...addedTextBoxes.map((tb) => ({ kind: 'text' as const, id: tb.id })),
+      ]);
+      setActiveTool('select');
+      setActiveView('editor');
+      notify(
+        addedImages.length > 0
+          ? 'Created note with pasted image — drag corners to resize'
+          : 'Created note with pasted text — double-click to edit'
+      );
+    },
+    [activeNotebookId, notebooks, sections, pages, prefs.theme, color, notify]
+  );
+
+  // --- Global OS Clipboard Paste (works in BOTH Home screen and Editor) ---
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable;
+      if (inInput) return;
+
+      const items = Array.from(e.clipboardData?.items || []);
+      let imgFiles = items
+        .filter((it) => it.type.startsWith('image/'))
+        .map((it) => it.getAsFile())
+        .filter((f): f is File => Boolean(f));
+      if (imgFiles.length === 0 && e.clipboardData?.files?.length) {
+        imgFiles = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
+      }
+
+      if (imgFiles.length > 0) {
+        e.preventDefault();
+        if (activeView === 'home') {
+          void createHomeNoteWithPaste({ imgFiles });
+        } else {
+          void insertImagesAt(imgFiles, 0, 0, { smartCenter: true });
+        }
+        return;
+      }
+
+      const text = e.clipboardData?.getData('text/plain') || '';
+      if (text.trim().length > 0) {
+        e.preventDefault();
+        if (activeView === 'home') {
+          void createHomeNoteWithPaste({ text });
+        } else {
+          insertPastedText(text);
+        }
+        return;
+      }
+
+      if (activeView === 'editor' && objectClipboardRef.current) {
+        e.preventDefault();
+        pasteObjects();
+      }
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [activeView, insertImagesAt, insertPastedText, createHomeNoteWithPaste, pasteObjects]);
 
   const handleSoftDeletePage = (pageId: string) => {
     const now = Date.now();
@@ -2212,6 +2473,9 @@ export default function App() {
             }}
             onCreateNote={handleCreateHomeNote}
             onCreateFolder={handleCreateHomeFolder}
+            onActiveFolderChange={(id) => {
+              homeActiveFolderRef.current = id;
+            }}
             onRenameFolder={(id, name) => {
               setNotebooks((prev) =>
                 prev.map((n) => (n.id === id ? { ...n, name, updatedAt: Date.now() } : n))

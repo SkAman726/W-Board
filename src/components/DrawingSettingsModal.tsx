@@ -210,11 +210,6 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 })}
               </div>
             </div>
-            <p className="text-[11px] text-th-muted leading-snug">
-              {boardLayout === 'new'
-                ? 'Floating bottom bar with pop-up tool options and settings dock.'
-                : 'Classic top bar with the draggable circular tool wheel.'}
-            </p>
           </div>
 
           {/* 1. Theme Section (Visual Miniature Previews Only — No Theme Names) */}

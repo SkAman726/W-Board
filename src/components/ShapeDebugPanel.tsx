@@ -106,7 +106,7 @@ export const ShapeDebugPanel: React.FC<ShapeDebugPanelProps> = ({
             <div className="grid grid-cols-3 gap-1.5 text-center">
               <div className="rounded-lg bg-th-surface-2 border border-th-border/60 px-2 py-1.5">
                 <div className="text-[10px] text-th-muted">Corners</div>
-                <div className="font-mono font-semibold text-th-accent">
+                <div className="font-mono font-semibold text-th-fg">
                   {debug.detectedCorners.length}
                 </div>
               </div>
@@ -200,7 +200,7 @@ export const ShapeDebugPanel: React.FC<ShapeDebugPanelProps> = ({
               type="button"
               onClick={() => onChangeConfig(DEFAULT_SHAPE_RECOGNITION_CONFIG)}
               title="Reset to defaults"
-              className="flex items-center gap-1 text-[10px] text-th-accent hover:underline"
+              className="flex items-center gap-1 text-[10px] font-semibold text-th-fg underline decoration-th-accent underline-offset-2 hover:opacity-80"
             >
               <RotateCcw className="w-2.5 h-2.5" />
               Defaults

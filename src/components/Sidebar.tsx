@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
@@ -110,6 +110,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
     icon?: string;
   } | null>(null);
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!wsDropdownOpen && openMenuId === null) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (wsDropdownOpen && !target?.closest('[data-ws-switcher]')) {
+        setWsDropdownOpen(false);
+      }
+      if (openMenuId !== null) {
+        const menuRoot = target?.closest('[data-sidebar-menu-root]');
+        if (!menuRoot || menuRoot.getAttribute('data-sidebar-menu-root') !== openMenuId) {
+          setOpenMenuId(null);
+        }
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (wsDropdownOpen) setWsDropdownOpen(false);
+        if (openMenuId !== null) setOpenMenuId(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [wsDropdownOpen, openMenuId]);
 
   const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
   const wsNotebooksRaw = notebooks
@@ -223,7 +251,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
 
             {/* Workspace Switcher */}
-            <div className="p-3 border-b border-th-border relative">
+            <div data-ws-switcher="true" className="p-3 border-b border-th-border relative">
               <button
                 type="button"
                 onClick={() => setWsDropdownOpen((v) => !v)}
@@ -438,7 +466,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       const isActive = nb.id === activeNotebookId;
                       const isEditing = editingItem?.kind === 'notebook' && editingItem.id === nb.id;
                       return (
-                        <div key={nb.id} className="relative group" style={{ paddingLeft: depth > 0 ? Math.min(depth, 4) * 14 : 0 }}>
+                        <div key={nb.id} data-sidebar-menu-root={`nb:${nb.id}`} className="relative group" style={{ paddingLeft: depth > 0 ? Math.min(depth, 4) * 14 : 0 }}>
                           {isEditing ? (
                             <div className="p-2 rounded-lg bg-th-surface-2 border border-th-accent space-y-1.5">
                               <input
@@ -637,7 +665,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowNewSection(true)}
-                        className="text-th-accent hover:underline font-medium"
+                        className="text-th-fg underline decoration-th-accent underline-offset-2 font-semibold hover:opacity-80"
                       >
                         Add section
                       </button>
@@ -648,7 +676,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         const isActive = sec.id === activeSectionId;
                         const isEditing = editingItem?.kind === 'section' && editingItem.id === sec.id;
                         return (
-                          <div key={sec.id} className="relative group">
+                          <div key={sec.id} data-sidebar-menu-root={`sec:${sec.id}`} className="relative group">
                             {isEditing ? (
                               <input
                                 autoFocus
@@ -788,7 +816,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           const isActive = p.id === activePageId;
                           const isEditing = editingItem?.kind === 'page' && editingItem.id === p.id;
                           return (
-                            <div key={p.id} className="relative group">
+                            <div key={p.id} data-sidebar-menu-root={`pg:${p.id}`} className="relative group">
                               {isEditing ? (
                                 <input
                                   autoFocus

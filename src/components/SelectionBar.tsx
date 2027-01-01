@@ -405,7 +405,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => onUpdateImageCrop(selectedImage.id, { x: 0, y: 0, w: 1, h: 1 })}
-                  className="text-th-accent hover:underline"
+                  className="font-semibold text-th-fg underline decoration-th-accent underline-offset-2 hover:opacity-80"
                 >
                   Reset
                 </button>

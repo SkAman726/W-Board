@@ -46,6 +46,7 @@ interface HomeScreenProps {
   onEmptyTrash: () => void;
   currentOpenPage?: PageMeta | null;
   onResumeCurrentPage?: () => void;
+  onActiveFolderChange?: (notebookId: string | undefined) => void;
 }
 
 function formatShortDate(ts: number): string {
@@ -204,8 +205,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onEmptyTrash,
   currentOpenPage,
   onResumeCurrentPage,
+  onActiveFolderChange,
 }) => {
   const [nav, setNav] = useState<HomeNavSelection>({ kind: 'all' });
+
+  useEffect(() => {
+    onActiveFolderChange?.(nav.kind === 'folder' ? nav.notebookId : undefined);
+  }, [nav, onActiveFolderChange]);
   const [deviceOpen, setDeviceOpen] = useState(true);
   const [extrasOpen, setExtrasOpen] = useState(true);
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -405,7 +411,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-th-bg text-th-fg select-none">
       {/* Top Bar */}
-      <header className="h-12 shrink-0 px-3 flex items-center justify-between border-b border-th-header-border bg-th-header text-th-header-fg">
+      <header className="th-home-header h-12 shrink-0 px-3 flex items-center justify-between border-b border-th-header-border bg-th-header text-th-header-fg">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -463,7 +469,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {/* Main Split Workspace: Left Sidebar + Gallery */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Sidebar */}
-        <aside className="w-60 shrink-0 border-r border-th-border bg-th-sidebar flex flex-col overflow-y-auto px-3 py-4 space-y-6">
+        <aside className="th-home-sidebar w-60 shrink-0 border-r border-th-border bg-th-sidebar flex flex-col overflow-y-auto px-3 py-4 space-y-6">
           {/* This Device Section */}
           <div className="space-y-1.5">
             <button

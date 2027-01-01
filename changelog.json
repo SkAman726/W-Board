@@ -1,14 +1,18 @@
 {
-  "version": "1.5.1",
-  "title": "W Board 1.5.1",
-  "summary": "Subfolder persistence fix for OTA updates, session page design & color memory, cleaner circular color palette, self-hosted Neue Machina font support, and automatic SQLite recovery.",
+  "version": "1.5.2",
+  "title": "W Board 1.5.2",
+  "summary": "Smoother desktop writing, zero text scroll bounce, direct Windows clipboard paste for images and text, draggable Straight Bar, fixed HSL color palette with 5 permanent and 3 custom slots, outside-click dismissal for sidebar menus, bolder AstroX Home shadows, and high-contrast 4-color typography across all themes.",
   "features": [
-    "New pages, notes, and notebooks now keep the last page design and background color selected during the current session until you close the app",
-    "Added self-hosted Neue Machina font support (Light, Regular, and Ultrabold .woff2 from public/fonts/) so fonts load automatically offline across web, Windows installer, and OTA builds"
+    "Added direct Windows clipboard paste (Ctrl+V) for both images and plain text — smart-sized to the current viewport and editable on the board, or creates a new note in the active folder when pasting on the Home screen",
+    "Made the Straight Bar toolbar draggable via its left grip handle with saved position and double-click reset",
+    "Rebuilt the HSL color picker with a fixed vivid 2D spectrum, 5 permanent default swatches (Black, White, Blue, Red, Yellow — brightness adjustable for the active color), and 3 permanent user-customizable slots (HEX/RGB edits update the first custom slot by default)",
+    "Enhanced the AstroX red 2D cartoon theme Home screen with bolder 2px ink borders and deeper hard shadows on cards, buttons, header, and sidebar"
   ],
   "fixes": [
-    "Fixed subfolders moving outside their parent folder after restarting the app on OTA-updated installs by mirroring folder parent relationships in local storage and app settings",
-    "Removed hard-to-read color code text labels from the circular toolbar color palette so only clean color swatches appear",
-    "Added automatic SQLite corruption detection, backup quarantine, and database rebuild on startup and runtime, plus clean WAL checkpointing on shutdown"
+    "Reduced desktop writing jitter and cursor lag by removing forced 2× canvas oversampling, adding dirty-rect hover cursor clearing, and skipping unnecessary handle hit-tests while moving the mouse",
+    "Fixed text boxes bouncing or lagging during zoom and scroll by syncing text layer transforms in the same animation frame as the canvas",
+    "Fixed Notebooks, Sections, and Pages three-dot menus and the Workspace switcher dropdown so clicking outside or pressing Escape dismisses them",
+    "Removed the Toolbar Style description text inside Drawing Settings for a cleaner layout",
+    "Standardized all 6 themes on a high-contrast 4-color font system (primary, secondary, muted, on-accent) and replaced low-contrast accent text labels (such as in Sunbeam and Coastal themes) with crisp primary ink"
   ]
 }

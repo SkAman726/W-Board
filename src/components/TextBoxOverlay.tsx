@@ -24,6 +24,7 @@ interface TextBoxOverlayProps {
   editingTextId: string | null;
   selectedTextIds: Set<string>;
   readOnly: boolean;
+  transformLayerRef?: React.RefObject<HTMLDivElement | null>;
   onSelectText: (id: string) => void;
   onStartEdit: (id: string) => void;
   onStopEdit: (dismissEvent?: PointerEvent) => void;
@@ -588,6 +589,7 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
   editingTextId,
   selectedTextIds,
   readOnly,
+  transformLayerRef,
   onSelectText,
   onStartEdit,
   onStopEdit,
@@ -603,9 +605,11 @@ export const TextBoxOverlay: React.FC<TextBoxOverlayProps> = ({
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-10">
       <div
+        ref={transformLayerRef}
         style={{
-          transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+          transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.scale})`,
           transformOrigin: '0 0',
+          willChange: 'transform',
           position: 'absolute',
           top: 0,
           left: 0,
