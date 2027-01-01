@@ -44,6 +44,7 @@ import {
   scaleSelectedObjects,
   selectObjectsInPolygon,
   type SelectionFrame,
+  shapeIntersectsCircle,
   SpatialGridIndex,
   splitShapeByEraser,
   splitStrokeByEraser,
@@ -380,6 +381,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
     mode: 'stroke-eraser' | 'partial-eraser';
     initialContent: PageContentData;
     dirty: boolean;
+    lastWorld: { x: number; y: number } | null;
   } | null>(null);
   const transformSessionRef = useRef<{
     handle: HandleType;
@@ -1121,11 +1123,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
 
   const performEraseAt = (worldX: number, worldY: number, mode: 'stroke-eraser' | 'partial-eraser') => {
     const curr = contentRef.current;
+    const queryPad = eraserSize + 40;
     const hits = spatialIndexRef.current.queryRect({
-      minX: worldX - eraserSize - 20,
-      minY: worldY - eraserSize - 20,
-      maxX: worldX + eraserSize + 20,
-      maxY: worldY + eraserSize + 20,
+      minX: worldX - queryPad,
+      minY: worldY - queryPad,
+      maxX: worldX + queryPad,
+      maxY: worldY + queryPad,
     });
 
     if (hits.size === 0) return;
@@ -1141,26 +1144,21 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         if (h.startsWith('stroke:')) {
           const id = h.slice(7);
           const s = curr.strokes.find((o) => o.id === id);
-          if (s && strokeIntersectsCircle(s, worldX, worldY, eraserSize)) {
+          if (s && strokeIntersectsCircle(s, worldX, worldY, eraserSize, 0.45)) {
             removedStrokeIds.add(id);
           }
         } else if (h.startsWith('shape:')) {
           const id = h.slice(6);
           const sh = curr.shapes.find((o) => o.id === id);
-          if (sh) {
-            const scx = sh.x + sh.width / 2;
-            const scy = sh.y + sh.height / 2;
-            const local = sh.rotation
-              ? rotatePoint2D(worldX, worldY, scx, scy, -sh.rotation)
-              : { x: worldX, y: worldY };
-            if (
-              local.x >= sh.x - eraserSize &&
-              local.x <= sh.x + sh.width + eraserSize &&
-              local.y >= sh.y - eraserSize &&
-              local.y <= sh.y + sh.height + eraserSize
-            ) {
-              removedShapeIds.add(id);
-            }
+          // Exact outline-edge hit test — never deletes an auto-detected shape just for being inside its bounding box
+          if (
+            sh &&
+            shapeIntersectsCircle(sh, worldX, worldY, eraserSize, {
+              includeFill: false,
+              sizeFactor: 0.45,
+            })
+          ) {
+            removedShapeIds.add(id);
           }
         }
       }
@@ -1367,6 +1365,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
         mode: effectiveTool,
         initialContent: structuredClone(contentRef.current),
         dirty: false,
+        lastWorld: { x: world.x, y: world.y },
       };
       performEraseAt(world.x, world.y, effectiveTool);
       return;
@@ -1609,12 +1608,26 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       return;
     }
 
-    // 2. Erasing
+    // 2. Erasing (interpolated along fast swipes so thin strokes/shapes are never skipped)
     if (eraseSessionRef.current?.active) {
+      const sess = eraseSessionRef.current;
       const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
+      const maxStep = Math.max(1.5, Math.min(6, eraserSize * 0.3));
       for (const ce of coalesced) {
         const w = screenToWorld(ce.clientX, ce.clientY);
-        performEraseAt(w.x, w.y, eraseSessionRef.current.mode);
+        const prev = sess.lastWorld;
+        if (prev) {
+          const dist = Math.hypot(w.x - prev.x, w.y - prev.y);
+          if (dist > maxStep) {
+            const steps = Math.min(48, Math.ceil(dist / maxStep));
+            for (let s = 1; s < steps; s++) {
+              const t = s / steps;
+              performEraseAt(prev.x + (w.x - prev.x) * t, prev.y + (w.y - prev.y) * t, sess.mode);
+            }
+          }
+        }
+        performEraseAt(w.x, w.y, sess.mode);
+        sess.lastWorld = w;
       }
       scheduleActiveRender();
       return;
@@ -2002,8 +2015,23 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = React.memo(({
       const sess = eraseSessionRef.current;
       eraseSessionRef.current = null;
       if (sess.dirty) {
+        const finalContent = contentRef.current;
+        if (selectedRefsRef.current.length > 0) {
+          const strokeIds = new Set(finalContent.strokes.map((s) => s.id));
+          const shapeIds = new Set(finalContent.shapes.map((sh) => sh.id));
+          const surviving = selectedRefsRef.current.filter((r) =>
+            r.kind === 'stroke'
+              ? strokeIds.has(r.id)
+              : r.kind === 'shape'
+                ? shapeIds.has(r.id)
+                : true
+          );
+          if (surviving.length !== selectedRefsRef.current.length) {
+            onSelectionChange(surviving);
+          }
+        }
         onCommitContent(
-          contentRef.current,
+          finalContent,
           sess.mode === 'stroke-eraser' ? 'Erase Stroke' : 'Partial Erase',
           sess.initialContent
         );

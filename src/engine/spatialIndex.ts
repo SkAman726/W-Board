@@ -100,8 +100,54 @@ export function pointToSegmentDistance(
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-export function strokeIntersectsCircle(stroke: StrokeObject, cx: number, cy: number, radius: number): boolean {
-  const hitR = radius + stroke.size * 0.5;
+// Exact analytic circle-segment intersection helper (returns sorted t values in [0, 1] entering/exiting the circle)
+function circleSegmentHitParams(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  cx: number,
+  cy: number,
+  r: number
+): number[] {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const fx = x1 - cx;
+  const fy = y1 - cy;
+  const a = dx * dx + dy * dy;
+  if (a < 1e-9) return [];
+  const b = 2 * (fx * dx + fy * dy);
+  const c = fx * fx + fy * fy - r * r;
+  let disc = b * b - 4 * a * c;
+  if (disc < 0) return [];
+  disc = Math.sqrt(disc);
+  const t1 = (-b - disc) / (2 * a);
+  const t2 = (-b + disc) / (2 * a);
+  const hits: number[] = [];
+  if (t1 > 1e-5 && t1 < 1 - 1e-5) hits.push(t1);
+  if (t2 > 1e-5 && t2 < 1 - 1e-5 && Math.abs(t2 - t1) > 1e-5) hits.push(t2);
+  return hits;
+}
+
+function lerpStrokePoint(a: StrokePoint, b: StrokePoint, t: number): StrokePoint {
+  return {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    p: a.p + (b.p - a.p) * t,
+    tx: a.tx + (b.tx - a.tx) * t,
+    ty: a.ty + (b.ty - a.ty) * t,
+    t: a.t + (b.t - a.t) * t,
+  };
+}
+
+export function strokeIntersectsCircle(
+  stroke: StrokeObject,
+  cx: number,
+  cy: number,
+  radius: number,
+  sizeFactor = 0.45
+): boolean {
+  const hitR = radius + Math.max(0.5, stroke.size * sizeFactor);
   if (
     cx + hitR < stroke.bounds.minX ||
     cx - hitR > stroke.bounds.maxX ||
@@ -111,6 +157,7 @@ export function strokeIntersectsCircle(stroke: StrokeObject, cx: number, cy: num
     return false;
   }
   const pts = stroke.points;
+  if (pts.length === 0) return false;
   if (pts.length === 1) {
     return Math.hypot(pts[0].x - cx, pts[0].y - cy) <= hitR;
   }
@@ -122,60 +169,75 @@ export function strokeIntersectsCircle(stroke: StrokeObject, cx: number, cy: num
   return false;
 }
 
-// Normal (Partial) Eraser: geometrically removes points inside eraser radius and splits remaining segments cleanly
+// Normal (Partial) Eraser: analytically cuts strokes right at the exact eraser circle boundary
 export function splitStrokeByEraser(
   stroke: StrokeObject,
   cx: number,
   cy: number,
   radius: number
 ): { modified: boolean; replacements: StrokeObject[] } {
-  const hitR = radius + stroke.size * 0.35;
-  if (!strokeIntersectsCircle(stroke, cx, cy, radius)) {
+  const hitR = radius + Math.max(0.5, stroke.size * 0.35);
+  if (!strokeIntersectsCircle(stroke, cx, cy, radius, 0.35)) {
     return { modified: false, replacements: [stroke] };
   }
 
-  // Subdivide long segments first so erasing through a fast stroke cuts cleanly at exact eraser boundary
-  const dense: StrokePoint[] = [];
-  const stepMax = Math.max(3, radius * 0.45);
-  for (let i = 0; i < stroke.points.length; i++) {
-    const curr = stroke.points[i];
-    if (i > 0) {
-      const prev = stroke.points[i - 1];
-      const d = Math.hypot(curr.x - prev.x, curr.y - prev.y);
-      if (d > stepMax) {
-        const count = Math.ceil(d / stepMax);
-        for (let s = 1; s < count; s++) {
-          const t = s / count;
-          dense.push({
-            x: prev.x + (curr.x - prev.x) * t,
-            y: prev.y + (curr.y - prev.y) * t,
-            p: prev.p + (curr.p - prev.p) * t,
-            tx: prev.tx + (curr.tx - prev.tx) * t,
-            ty: prev.ty + (curr.ty - prev.ty) * t,
-            t: prev.t + (curr.t - prev.t) * t,
-          });
-        }
-      }
-    }
-    dense.push(curr);
+  const pts = stroke.points;
+  if (pts.length === 1) {
+    return { modified: true, replacements: [] };
   }
 
   const segments: StrokePoint[][] = [];
   let current: StrokePoint[] = [];
   let removedAny = false;
 
-  for (const pt of dense) {
-    const inside = Math.hypot(pt.x - cx, pt.y - cy) <= hitR;
-    if (inside) {
-      removedAny = true;
-      if (current.length >= 2) {
-        segments.push(current);
+  const isInside = (p: { x: number; y: number }) => Math.hypot(p.x - cx, p.y - cy) < hitR;
+
+  const firstInside = isInside(pts[0]);
+  if (firstInside) {
+    removedAny = true;
+  } else {
+    current.push(pts[0]);
+  }
+
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const ts = circleSegmentHitParams(a.x, a.y, b.x, b.y, cx, cy, hitR);
+    const breaks = [0, ...ts, 1];
+
+    for (let k = 0; k < breaks.length - 1; k++) {
+      const t0 = breaks[k];
+      const t1 = breaks[k + 1];
+      const tMid = (t0 + t1) * 0.5;
+      const midX = a.x + (b.x - a.x) * tMid;
+      const midY = a.y + (b.y - a.y) * tMid;
+      const segInside = Math.hypot(midX - cx, midY - cy) <= hitR;
+
+      if (segInside) {
+        removedAny = true;
+        if (current.length >= 2) {
+          segments.push(current);
+        }
+        current = [];
+      } else {
+        const pStart = t0 === 0 ? a : lerpStrokePoint(a, b, t0);
+        const pEnd = t1 === 1 ? b : lerpStrokePoint(a, b, t1);
+        if (current.length === 0) {
+          current.push(pStart);
+        } else {
+          const last = current[current.length - 1];
+          if (Math.hypot(pStart.x - last.x, pStart.y - last.y) > 0.25) {
+            current.push(pStart);
+          }
+        }
+        const last = current[current.length - 1];
+        if (Math.hypot(pEnd.x - last.x, pEnd.y - last.y) > 0.25) {
+          current.push(pEnd);
+        }
       }
-      current = [];
-    } else {
-      current.push(pt);
     }
   }
+
   if (current.length >= 2) {
     segments.push(current);
   }
@@ -184,11 +246,12 @@ export function splitStrokeByEraser(
     return { modified: false, replacements: [stroke] };
   }
 
-  const replacements: StrokeObject[] = segments.map((pts, idx) => ({
+  const stamp = Date.now().toString(36);
+  const replacements: StrokeObject[] = segments.map((segPts, idx) => ({
     ...stroke,
-    id: idx === 0 ? stroke.id : `${stroke.id}-p${Date.now().toString(36)}${idx}`,
-    points: pts,
-    bounds: computeStrokeBounds(pts, stroke.size + 4),
+    id: idx === 0 ? stroke.id : `${stroke.id}-p${stamp}${idx}`,
+    points: segPts,
+    bounds: computeStrokeBounds(segPts, stroke.size + 4),
   }));
 
   return { modified: true, replacements };
@@ -349,22 +412,191 @@ function sampleRoundedRectOutline(
   return verts;
 }
 
+// Builds the exact world-space outline polylines matching inkRenderer.drawShape() pixel-for-pixel
+export function getShapeOutlinePolylines(
+  shape: ShapeObject
+): Array<{ points: Array<{ x: number; y: number }>; closed: boolean }> {
+  const cx = shape.x + shape.width / 2;
+  const cy = shape.y + shape.height / 2;
+  const rx = Math.min(shape.x, shape.x + shape.width);
+  const ry = Math.min(shape.y, shape.y + shape.height);
+  const rw = Math.abs(shape.width);
+  const rh = Math.abs(shape.height);
+
+  const transformPt = (pt: { x: number; y: number }) => {
+    const fx = shape.flipX ? 2 * cx - pt.x : pt.x;
+    const fy = shape.flipY ? 2 * cy - pt.y : pt.y;
+    return rotatePoint2D(fx, fy, cx, cy, shape.rotation);
+  };
+
+  if (shape.shapeType === 'line' || shape.shapeType === 'arrow') {
+    const p1 = shape.points?.[0] ?? { x: shape.x, y: shape.y };
+    const p2 = shape.points?.[1] ?? { x: shape.x + shape.width, y: shape.y + shape.height };
+    const out: Array<{ points: Array<{ x: number; y: number }>; closed: boolean }> = [
+      { points: [transformPt(p1), transformPt(p2)], closed: false },
+    ];
+    if (shape.shapeType === 'arrow') {
+      const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      const headLen = Math.max(12, shape.strokeWidth * 4.5);
+      const leftPt = {
+        x: p2.x - headLen * Math.cos(angle - Math.PI / 6),
+        y: p2.y - headLen * Math.sin(angle - Math.PI / 6),
+      };
+      const rightPt = {
+        x: p2.x - headLen * Math.cos(angle + Math.PI / 6),
+        y: p2.y - headLen * Math.sin(angle + Math.PI / 6),
+      };
+      out.push({ points: [transformPt(leftPt), transformPt(p2)], closed: false });
+      out.push({ points: [transformPt(rightPt), transformPt(p2)], closed: false });
+    }
+    return out;
+  }
+
+  let verts: Array<{ x: number; y: number }> = [];
+  switch (shape.shapeType) {
+    case 'rectangle':
+    case 'square':
+      verts = [
+        { x: rx, y: ry },
+        { x: rx + rw, y: ry },
+        { x: rx + rw, y: ry + rh },
+        { x: rx, y: ry + rh },
+      ];
+      break;
+    case 'flowchart-process':
+      verts = sampleRoundedRectOutline(rx, ry, rw, rh, 10);
+      break;
+    case 'flowchart-terminator':
+      verts = sampleRoundedRectOutline(rx, ry, rw, rh, Math.min(rw, rh) * 0.5);
+      break;
+    case 'flowchart-io': {
+      const skew = Math.min(rw * 0.2, 28);
+      verts = [
+        { x: rx + skew, y: ry },
+        { x: rx + rw, y: ry },
+        { x: rx + rw - skew, y: ry + rh },
+        { x: rx, y: ry + rh },
+      ];
+      break;
+    }
+    case 'circle':
+    case 'ellipse': {
+      const radX = Math.max(1, rw / 2);
+      const radY = Math.max(1, rh / 2);
+      const approxPerimeter =
+        Math.PI * (3 * (radX + radY) - Math.sqrt((3 * radX + radY) * (radX + 3 * radY)));
+      const steps = Math.max(48, Math.min(360, Math.ceil(approxPerimeter / 4)));
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        verts.push({ x: cx + Math.cos(a) * radX, y: cy + Math.sin(a) * radY });
+      }
+      break;
+    }
+    case 'triangle':
+      if (shape.points && shape.points.length === 3) {
+        verts = shape.points.map((p) => ({ x: p.x, y: p.y }));
+      } else {
+        verts = [
+          { x: rx + rw / 2, y: ry },
+          { x: rx + rw, y: ry + rh },
+          { x: rx, y: ry + rh },
+        ];
+      }
+      break;
+    case 'diamond':
+    case 'flowchart-decision':
+      verts = [
+        { x: rx + rw / 2, y: ry },
+        { x: rx + rw, y: ry + rh / 2 },
+        { x: rx + rw / 2, y: ry + rh },
+        { x: rx, y: ry + rh / 2 },
+      ];
+      break;
+    case 'polygon': {
+      if (shape.points && shape.points.length >= 3) {
+        verts = shape.points.map((p) => ({ x: p.x, y: p.y }));
+      } else {
+        const sides = Math.max(3, Math.min(32, Math.round(shape.sides ?? 6)));
+        const radX = rw / 2;
+        const radY = rh / 2;
+        for (let i = 0; i < sides; i++) {
+          const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
+          verts.push({ x: cx + Math.cos(a) * radX, y: cy + Math.sin(a) * radY });
+        }
+      }
+      break;
+    }
+  }
+
+  return verts.length >= 2 ? [{ points: verts.map(transformPt), closed: true }] : [];
+}
+
+// Exact narrowphase circle-vs-shape intersection against the shape's true outline edges
+// (and optional interior fill test ONLY for genuinely filled/hatched shapes — never empty bounding boxes)
+export function shapeIntersectsCircle(
+  shape: ShapeObject,
+  cx: number,
+  cy: number,
+  radius: number,
+  options?: { includeFill?: boolean; sizeFactor?: number }
+): boolean {
+  const sizeFactor = options?.sizeFactor ?? 0.45;
+  const hitR = radius + Math.max(0.5, shape.strokeWidth * sizeFactor);
+
+  // Fast broadphase bounding box rejection
+  const box = getShapeBoundingBox(shape);
+  if (
+    cx + hitR < box.minX ||
+    cx - hitR > box.maxX ||
+    cy + hitR < box.minY ||
+    cy - hitR > box.maxY
+  ) {
+    return false;
+  }
+
+  const polylines = getShapeOutlinePolylines(shape);
+  for (const poly of polylines) {
+    const pts = poly.points;
+    if (pts.length === 1) {
+      if (Math.hypot(pts[0].x - cx, pts[0].y - cy) <= hitR) return true;
+      continue;
+    }
+    const segCount = poly.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      if (pointToSegmentDistance(cx, cy, a.x, a.y, b.x, b.y) <= hitR) {
+        return true;
+      }
+    }
+  }
+
+  if (
+    options?.includeFill &&
+    shape.shapeType !== 'line' &&
+    shape.shapeType !== 'arrow' &&
+    ((shape.fillColor && shape.fillColor !== 'transparent') ||
+      shape.fillPattern === 'hatch' ||
+      shape.fillPattern === 'cross-hatch')
+  ) {
+    const closedPoly = polylines.find((p) => p.closed && p.points.length >= 3);
+    if (closedPoly && pointInPolygon(cx, cy, closedPoly.points)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function convertShapeToOutlineStrokes(
   shape: ShapeObject
 ): Array<{ stroke: StrokeObject; closed: boolean }> {
-  const cx = shape.x + shape.width / 2;
-  const cy = shape.y + shape.height / 2;
-  const { x, y, width: w, height: h } = shape;
-
-  const makeStroke = (rawPts: Array<{ x: number; y: number }>, closed: boolean, suffix: string) => {
-    const transformed = rawPts.map((pt) => {
-      const fx = shape.flipX ? 2 * cx - pt.x : pt.x;
-      const fy = shape.flipY ? 2 * cy - pt.y : pt.y;
-      return rotatePoint2D(fx, fy, cx, cy, shape.rotation);
-    });
-    const sampled = samplePolylinePoints(transformed, closed, 4);
+  const polylines = getShapeOutlinePolylines(shape);
+  const stamp = Date.now().toString(36);
+  return polylines.map((poly, idx) => {
+    const sampled = samplePolylinePoints(poly.points, poly.closed, 4);
     const stroke: StrokeObject = {
-      id: `${shape.id}-e${suffix}-${Date.now().toString(36)}`,
+      id: `${shape.id}-e${idx}-${stamp}`,
       tool: shape.strokeTool ?? 'pen',
       strokeStyle: shape.strokeStyle,
       textured: shape.textured,
@@ -378,111 +610,21 @@ export function convertShapeToOutlineStrokes(
       zIndex: shape.zIndex,
       groupId: shape.groupId,
     };
-    return { stroke, closed };
-  };
-
-  if (shape.shapeType === 'line' || shape.shapeType === 'arrow') {
-    const p1 = shape.points?.[0] ?? { x, y };
-    const p2 = shape.points?.[1] ?? { x: x + w, y: y + h };
-    const out = [makeStroke([p1, p2], false, '0')];
-    if (shape.shapeType === 'arrow') {
-      const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-      const headLen = Math.max(12, shape.strokeWidth * 4.5);
-      const leftPt = {
-        x: p2.x - headLen * Math.cos(angle - Math.PI / 6),
-        y: p2.y - headLen * Math.sin(angle - Math.PI / 6),
-      };
-      const rightPt = {
-        x: p2.x - headLen * Math.cos(angle + Math.PI / 6),
-        y: p2.y - headLen * Math.sin(angle + Math.PI / 6),
-      };
-      out.push(makeStroke([leftPt, p2], false, '1'));
-      out.push(makeStroke([rightPt, p2], false, '2'));
-    }
-    return out;
-  }
-
-  let verts: Array<{ x: number; y: number }> = [];
-  switch (shape.shapeType) {
-    case 'rectangle':
-    case 'square':
-      verts = [
-        { x, y },
-        { x: x + w, y },
-        { x: x + w, y: y + h },
-        { x, y: y + h },
-      ];
-      break;
-    case 'flowchart-process':
-      verts = sampleRoundedRectOutline(x, y, w, h, 8);
-      break;
-    case 'flowchart-terminator':
-      verts = sampleRoundedRectOutline(x, y, w, h, Math.min(Math.abs(w), Math.abs(h)) * 0.5);
-      break;
-    case 'flowchart-io': {
-      const skew = Math.min(Math.abs(w) * 0.2, 28);
-      verts = [
-        { x: x + skew, y },
-        { x: x + w, y },
-        { x: x + w - skew, y: y + h },
-        { x, y: y + h },
-      ];
-      break;
-    }
-    case 'circle':
-    case 'ellipse': {
-      const rx = Math.max(1, Math.abs(w) / 2);
-      const ry = Math.max(1, Math.abs(h) / 2);
-      const approxPerimeter = Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
-      const steps = Math.max(48, Math.min(360, Math.ceil(approxPerimeter / 4)));
-      for (let i = 0; i < steps; i++) {
-        const a = (i / steps) * Math.PI * 2;
-        verts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
-      }
-      break;
-    }
-    case 'triangle':
-      verts = [
-        { x: x + w / 2, y },
-        { x: x + w, y: y + h },
-        { x, y: y + h },
-      ];
-      break;
-    case 'diamond':
-    case 'flowchart-decision':
-      verts = [
-        { x: x + w / 2, y },
-        { x: x + w, y: y + h / 2 },
-        { x: x + w / 2, y: y + h },
-        { x, y: y + h / 2 },
-      ];
-      break;
-    case 'polygon': {
-      if (shape.points && shape.points.length >= 3) {
-        verts = shape.points.map((p) => ({ x: p.x, y: p.y }));
-      } else {
-        const sides = Math.max(3, Math.min(32, Math.round(shape.sides ?? 6)));
-        const rx = Math.abs(w) / 2;
-        const ry = Math.abs(h) / 2;
-        for (let i = 0; i < sides; i++) {
-          const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
-          verts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
-        }
-      }
-      break;
-    }
-  }
-
-  return verts.length >= 2 ? [makeStroke(verts, true, '0')] : [];
+    return { stroke, closed: poly.closed };
+  });
 }
 
-// Partial Eraser for recognized / geometric shapes: converts the shape outline into clean cut ink strokes only if touched
+// Partial Eraser for recognized / geometric shapes: checks exact outline touch FIRST, then cuts cleanly
 export function splitShapeByEraser(
   shape: ShapeObject,
   cx: number,
   cy: number,
   radius: number
 ): { modified: boolean; replacements: StrokeObject[] } {
+  if (!shapeIntersectsCircle(shape, cx, cy, radius, { includeFill: false, sizeFactor: 0.35 })) {
+    return { modified: false, replacements: [] };
+  }
+
   const outlines = convertShapeToOutlineStrokes(shape);
   if (outlines.length === 0) return { modified: false, replacements: [] };
 
@@ -495,11 +637,12 @@ export function splitShapeByEraser(
     // For closed shapes, rotate the point ring so the first hit point sits at index 0.
     // This ensures erasing a gap anywhere on a circle/square yields a single continuous stroke instead of splitting at the seam.
     if (closed && stroke.points.length > 3) {
-      const hitR = radius + stroke.size * 0.35;
-      const ring = stroke.points.slice(0, -1); // remove duplicate closing vertex before rotating
+      const hitR = radius + Math.max(0.5, stroke.size * 0.35);
+      const ring = stroke.points.slice(0, -1);
       const firstHitIdx = ring.findIndex((pt) => Math.hypot(pt.x - cx, pt.y - cy) <= hitR);
       if (firstHitIdx > 0) {
         const rotatedRing = [...ring.slice(firstHitIdx), ...ring.slice(0, firstHitIdx)];
+        rotatedRing.push({ ...rotatedRing[0] });
         candidate = {
           ...stroke,
           points: rotatedRing,
@@ -714,15 +857,7 @@ export function hitTestTopObject(
     }
   }
   for (const sh of content.shapes) {
-    const scx = sh.x + sh.width / 2;
-    const scy = sh.y + sh.height / 2;
-    const lp = sh.rotation ? rotatePoint2D(x, y, scx, scy, -sh.rotation) : { x, y };
-    if (
-      lp.x >= sh.x - tolerance &&
-      lp.x <= sh.x + sh.width + tolerance &&
-      lp.y >= sh.y - tolerance &&
-      lp.y <= sh.y + sh.height + tolerance
-    ) {
+    if (shapeIntersectsCircle(sh, x, y, tolerance, { includeFill: true })) {
       hits.push({ ref: { kind: 'shape', id: sh.id }, z: sh.zIndex });
     }
   }

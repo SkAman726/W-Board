@@ -1,6 +1,6 @@
 {
-  "version": "1.5.2",
-  "title": "W Board 1.5.2",
+  "version": "1.5.3",
+  "title": "W Board 1.5.3",
   "summary": "Smoother desktop writing, zero text scroll bounce, direct Windows clipboard paste for images and text, draggable Straight Bar, fixed HSL color palette with 5 permanent and 3 custom slots, outside-click dismissal for sidebar menus, bolder AstroX Home shadows, and high-contrast 4-color typography across all themes.",
   "features": [
     "Added direct Windows clipboard paste (Ctrl+V) for both images and plain text — smart-sized to the current viewport and editable on the board, or creates a new note in the active folder when pasting on the Home screen",
@@ -13,6 +13,7 @@
     "Fixed text boxes bouncing or lagging during zoom and scroll by syncing text layer transforms in the same animation frame as the canvas",
     "Fixed Notebooks, Sections, and Pages three-dot menus and the Workspace switcher dropdown so clicking outside or pressing Escape dismisses them",
     "Removed the Toolbar Style description text inside Drawing Settings for a cleaner layout",
-    "Standardized all 6 themes on a high-contrast 4-color font system (primary, secondary, muted, on-accent) and replaced low-contrast accent text labels (such as in Sunbeam and Coastal themes) with crisp primary ink"
+    "Standardized all 6 themes on a high-contrast 4-color font system (primary, secondary, muted, on-accent) and replaced low-contrast accent text labels (such as in Sunbeam and Coastal themes) with crisp primary ink",
+    "Eraser Issue Fixed"
   ]
 }
